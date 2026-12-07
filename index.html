@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MIDI Learn</title>
+  <link rel="stylesheet" href="luna-list-tokens.css">
   <link rel="stylesheet" href="luna-skin.css">
   <style>
     /* Vocal Booth's tokens. The room (--tape) is any colour; on dark ones the ink flips to white. */
@@ -48,6 +49,12 @@
     .mast { flex: none; display: flex; flex-direction: column; min-width: 0; position: relative; font-size: 13px; font-weight: 500; margin: 10px 12px 2px; border-radius: 16px; background: var(--card-hi); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 8px 22px -10px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--line); }
     .mast-top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; min-width: 0; }
     .mast-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); min-width: 0; }
+    .mast .notice { display: flex; align-items: center; gap: 10px; padding: 9px 14px 11px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 400; line-height: 1.35; min-width: 0; }
+    .mast .notice[hidden] { display: none; }
+    .mast .notice span { flex: 1; min-width: 0; }
+    .mast .notice .pill { flex: none; }
+    .mast .notice .x { flex: none; border: 0; background: none; color: inherit; opacity: 0.6; font-size: 16px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+    .mast .notice .x:hover { opacity: 1; }
     /* The UA diamond stands alone: no badge, box or ring around it. */
     .mast .logo { display: flex; flex: none; }
     .mast .logo svg { flex: none; overflow: visible; color: var(--fg); width: 50px; height: 37px; }
@@ -247,23 +254,19 @@
     .board { --section-gap: 26px; row-gap: var(--section-gap); }
     #col-maps { gap: var(--section-gap); }
     #col-maps > .sect { margin-top: 0; }
-    .sess-row { display: flex; justify-content: flex-end; margin: 0 0 6px; }
-    .sess-row .switch { font-weight: 600; color: var(--fg-2); }
-    .sess-row .switch:disabled { opacity: 0.4; }
+    /* First row of an open section: its own tools (filter, track or plugin, Feedback), then Save with this session, all from the left */
+    .sess-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
+    .sess-row .focus-chip { flex: 0 1 260px; max-width: none; min-width: 0; }
+    .sess-row [data-session] { font-weight: 600; color: var(--fg-2); }
+    .sess-row [data-session]:disabled { opacity: 0.4; }
     .saved-maps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--fg-2); }
     .saved-maps .map-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 11px; border-radius: 14px; background: var(--well); color: var(--fg); font-weight: 700; }
     .saved-maps .map-chip.on { background: var(--solid); color: var(--on-solid); }
     .saved-maps .map-chip small { font-weight: 600; opacity: 0.6; }
     .saved-maps .map-chip .x { width: 22px; height: 22px; color: inherit; }
     .saved-maps .map-chip .x.confirm { background: var(--red); color: #fff; }
-    .sect.folded #plugin-fb, .sect.folded .plugin-chip { display: none; }
-    /* Folded, a section's header says what it's controlling, in a plain weight so it reads as
-       a status line rather than part of the title. */
-    .fold-sum { flex: 1 1 0; min-width: 0; font-size: 13px; font-weight: 400; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sect:not(.folded) .fold-sum { display: none; }
     /* Folded or open, the header aligns the same way, so unfolding never nudges the title or what is below it. */
     .sect.folded .fold { margin-right: 0; }
-    .sect.folded .segments, .sect.folded .focus-chip, .sect.folded #focus-fb { display: none; }
     .focus-chip { max-width: min(220px, 50%); }
     .swatch-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c, #888); flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2); }
     .learn-pill { display: inline-flex; align-items: center; gap: 6px; }
@@ -278,7 +281,7 @@
     .mighty .src { grid-area: src; }
     .mighty .tgt { grid-area: tgt; min-width: 0; }
     .mighty .val { grid-area: val; }
-    .mighty .mighty-opts { grid-area: opts; display: flex; align-items: center; gap: 14px; }
+    .mighty .mighty-opts { grid-area: opts; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
     .mighty .mighty-opts .x { margin-left: auto; }
     .mighty[data-state="empty"] .val, .mighty[data-state="empty"] .mighty-opts { display: none; }
     .mighty[data-state="empty"] .tgt b { opacity: 0.45; }
@@ -309,6 +312,7 @@
     .tag.fb svg { display: block; }
     .tag { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: var(--well); white-space: nowrap; }
     .tag.global { background: var(--ink); color: var(--tape); }
+    .edit .steps-lbl .hint { font-size: 11px; font-weight: 600; color: var(--fg-2); }
     :root[data-tone="dark"] .tag.global { background: #fff; color: #000; }
     .more { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
     .more:hover { background: var(--well); }
@@ -399,6 +403,8 @@
     .templates li { display: flex; align-items: center; gap: 6px; min-height: 40px; border-bottom: 1px solid rgba(0, 0, 0, 0.1); }
     .templates li b { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .templates li b small { display: block; font-size: 11px; font-weight: 500; color: rgba(0, 0, 0, 0.5); }
+    .templates li .tag { display: inline; padding: 1px 6px; font-size: 10px; }
+    .templates li .x-gap { width: 28px; flex: none; }
     .templates .foot { display: flex; gap: 8px; flex-wrap: wrap; }
 
     .toast {
@@ -438,7 +444,7 @@
     @media (max-width: 520px) {
       .mast-sub .k { display: none; }
       .val { width: 60px; }
-      .tags .tag.mode { display: none; }
+      .tags .tag.mode:not(.stepped) { display: none; } /* "3 steps" stays: it says what a press does */
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }
@@ -457,12 +463,11 @@
     :root[data-skin="luna"] .head .fold { display: flex; align-items: center; align-self: center; gap: 8px; margin: 0; padding: 0; line-height: 1; flex: 0 0 auto; }
     :root[data-skin="luna"] .head .fold h3 { margin: 0; line-height: 1; }
     :root[data-skin="luna"] .head .fold::before { align-self: center; margin: 0; flex: none; }
-    :root[data-skin="luna"] .head .fold-sum { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     :root[data-skin="luna"] .head .chip, :root[data-skin="luna"] .head .focus-chip { flex: 0 1 150px; min-width: 40px; margin: 0; }
     :root[data-skin="luna"] .head .chip select { min-width: 0; width: 100%; text-overflow: ellipsis; }
     :root[data-skin="luna"] .head .switch { flex: none; margin: 0; }
     :root[data-skin="luna"] .head .learn-pill, :root[data-skin="luna"] .head .pill { flex: none; margin: 0; align-self: center; }
-    :root[data-skin="luna"] .head .fold + *:not(.fold-sum), :root[data-skin="luna"] .head .fold-sum + * { margin-left: auto; }
+    :root[data-skin="luna"] .head .fold + * { margin-left: auto; }
     /* learned-parameter rows: breathing room at the edges, tidy CC boxes */
     :root[data-skin="luna"] .map .row { padding: 6px 10px; gap: 12px; }
     :root[data-skin="luna"] .src { min-width: 64px; height: 30px; padding: 0 10px; border-radius: 2px; background: var(--luna-well); color: var(--luna-amber); box-shadow: inset 0 0 0 1px var(--luna-inset); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -508,15 +513,33 @@
     :root[data-skin="luna"] .device-menu, :root[data-skin="luna"] .learn-menu { background: #2A2B2E; color: var(--luna-fg); border-radius: 4px; box-shadow: 0 0 0 1px var(--luna-edge), 0 14px 34px rgba(0,0,0,0.55); }
     :root[data-skin="luna"] .device-menu button:hover, :root[data-skin="luna"] .device-menu button:focus-visible, :root[data-skin="luna"] .learn-menu button:hover, :root[data-skin="luna"] .learn-menu button:focus-visible { background: var(--luna-steel); color: #fff; }
     :root[data-skin="luna"] .pop.colors { background: #2A2B2E; }
+    /* Templates in the LUNA skin: the popover is dark there, so its text, field and rules must be light-on-dark (the base .pop is a light sheet) */
+    :root[data-skin="luna"] .pop.templates { --fg: var(--luna-fg); --fg-2: #A4A6AD; --well: var(--luna-well); --rule: var(--luna-rule); width: min(340px, calc(100vw - 24px)); padding: 14px 14px 12px; gap: 12px; }
+    :root[data-skin="luna"] .templates h4 { margin: 0 0 6px; font-size: 13px; color: var(--luna-fg); }
+    :root[data-skin="luna"] .templates .note { color: #A4A6AD; font-size: 12px; font-weight: 400; line-height: 1.45; }
+    :root[data-skin="luna"] .templates .save input { height: 30px; border-radius: 2px; background: var(--luna-well); box-shadow: inset 0 0 0 1px var(--luna-inset); color: var(--luna-fg); font-weight: 500; text-transform: none; letter-spacing: 0; }
+    :root[data-skin="luna"] .templates .save input::placeholder { color: #7E8087; text-transform: none; letter-spacing: 0; }
+    :root[data-skin="luna"] .templates .save input:focus { box-shadow: inset 0 0 0 1px var(--luna-focus); }
+    :root[data-skin="luna"] .templates ul { max-height: 260px; border-top: 1px solid var(--luna-rule); }
+    :root[data-skin="luna"] .templates li { flex-wrap: wrap; gap: 6px 6px; padding: 8px 0; min-height: 0; border-bottom: 1px solid var(--luna-rule); }
+    :root[data-skin="luna"] .templates li b { flex: 1 1 100%; font-size: 13px; font-weight: 600; color: var(--luna-fg); white-space: normal; overflow-wrap: anywhere; }
+    :root[data-skin="luna"] .templates li b small { margin-top: 3px; font-size: 11px; font-weight: 400; color: #A4A6AD; }
+    :root[data-skin="luna"] .templates li .tag { margin-right: 4px; padding: 1px 5px; border-radius: 2px; background: var(--luna-steel); color: #fff; font-size: 9px; letter-spacing: 0.06em; }
+    :root[data-skin="luna"] .templates li .pill:first-of-type { margin-left: auto; }
+    :root[data-skin="luna"] .templates li .x-gap, :root[data-skin="luna"] .templates li .x { width: 26px; height: 26px; flex: none; }
+    :root[data-skin="luna"] .templates .foot { flex-wrap: nowrap; gap: 6px; padding-top: 2px; }
+    :root[data-skin="luna"] .templates .foot .pill { padding: 6px 10px; }
+    :root[data-skin="luna"] .templates .foot .danger { margin-left: auto; background: transparent; color: #E5675C; box-shadow: inset 0 0 0 1px rgba(229, 103, 92, 0.55); }
+    :root[data-skin="luna"] .templates .foot .danger:disabled { color: #6E7077; box-shadow: inset 0 0 0 1px var(--luna-rule); opacity: 1; }
     /* the mascot on the white guide: white head, light body, dark outline (his fills follow the panel colour otherwise) */
     :root[data-skin="luna"] .help-title .plug { --tape: #FFFFFF; --well: #E9EBEE; --solid: #1B1C1E; --on-solid: #FFFFFF; color: #111214; }
     :root[data-skin="luna"] .swatch-dot { box-shadow: 0 0 0 1px rgba(255,255,255,0.25); }
     :root[data-skin="luna"] .mast .logo, :root[data-skin="luna"] .mast .logo svg { color: var(--luna-fg); }
     :root[data-skin="luna"] .mast h1 .w2 { color: var(--luna-amber); }
-    :root[data-skin="luna"] .fold-sum { color: var(--luna-fg-2); }
     :root[data-skin="luna"] .chip select { background: transparent; box-shadow: none; color: var(--luna-fg); text-transform: none; letter-spacing: 0; font-size: 12.5px; height: 24px; padding: 0 14px 0 0; min-width: 0; }
-    :root[data-skin="luna"] .focus-chip { min-width: 0; max-width: min(200px, 46%); }
+    :root[data-skin="luna"] .sess-row .chip select { width: 100%; text-overflow: ellipsis; }
   </style>
+  <link rel="stylesheet" href="luna-kit.css">
 </head>
 <body>
   <header class="mast">
@@ -541,6 +564,10 @@
     </div>
     <button class="pill" id="open-templates" aria-haspopup="dialog" title="Save or load your whole controller layout: every section">Templates</button>
     </div>
+    <div class="notice" id="window-tip" hidden>
+      <span>Keep your mappings working all the time: open MIDI Learn as a window (the window icon in this panel's header), then minimize it. LUNA reopens it at launch.</span>
+      <button class="x" id="window-tip-x" aria-label="Hide this tip" title="Hide this tip">×</button>
+    </div>
   </header>
 
   <main class="board" id="board">
@@ -548,7 +575,6 @@
       <section class="sect first" id="mighty-sect" aria-label="Click &amp; Turn">
         <div class="head">
           <button class="fold" data-fold="mighty" aria-expanded="true"><h3>Click &amp; Turn</h3></button>
-          <span class="fold-sum" id="mighty-sum"></span>
           <button class="pill learn-pill" id="mighty-learn" data-learn="mighty" aria-pressed="false" title="Learn the knob that drives whatever you click (right-click for options)">Learn</button>
         </div>
         <div class="body">
@@ -560,6 +586,8 @@
             <span class="line mighty-opts">
               <button class="switch" id="mighty-hold" aria-pressed="false" title="Pin: stay on this control; clicks elsewhere don't move it"><i></i>Pin</button>
               <button class="switch" id="mighty-fb" aria-pressed="true" title="Send the value back, so a motorized knob turns to each new control"><i></i>Feedback</button>
+              <button class="switch" id="mighty-endless" aria-pressed="false" title="An endless encoder: each click moves the control a step from wherever it is, so nothing jumps when the target changes"><i></i>Endless</button>
+              <button class="switch" id="mighty-pick" aria-pressed="false" title="Pickup: after the target changes, the knob does nothing until it reaches the new control's value"><i></i>Pickup</button>
               <button class="x" id="mighty-x" aria-label="Remove Click &amp; Turn"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
             </span>
           </div>
@@ -569,14 +597,12 @@
       <section class="sect" id="maps-sect" aria-label="Mappings">
         <div class="head">
           <button class="fold" data-fold="maps" aria-expanded="true"><h3>Mappings <small id="map-count"></small></h3></button>
-          <span class="fold-sum" id="maps-sum"></span>
-          <div class="segments" id="filter" role="group" aria-label="Show">
-            <button data-f="all" aria-pressed="true">All</button><button data-f="session" aria-pressed="false">Session</button><button data-f="global" aria-pressed="false">Global</button>
-          </div>
-          <button class="switch hold-switch" id="learn-hold" aria-pressed="false" hidden title="Hold: keep learning after each mapping, so you can map one control after another"><i></i>Hold</button>
           <button class="pill learn-pill" id="maps-learn" data-learn="map" aria-pressed="false" title="Learn a mapping (L). Shift-click or right-click to Hold and learn several">Learn</button>
         </div>
         <div class="body">
+          <div class="sess-row"><div class="segments" id="filter" role="group" aria-label="Show">
+            <button data-f="all" aria-pressed="true">All</button><button data-f="session" aria-pressed="false">Session</button><button data-f="global" aria-pressed="false">Global</button>
+          </div><button class="switch hold-switch" id="learn-hold" aria-pressed="false" hidden title="Hold: keep learning after each mapping, so you can map one control after another"><i></i>Hold</button></div>
           <div class="learnbar" id="learnbar" hidden>
             <div class="slots">
               <div class="slot wait" id="slot-target"><span class="n"><i>1</i>Parameter</span><span class="what">None</span><button class="pill cmd-toggle" id="cmd-toggle" aria-expanded="false" aria-controls="cmd-list" title="Pick a command (play, record, undo…) from a list here, instead of a control">Commands</button></div>
@@ -584,7 +610,7 @@
                 <span class="n"><i>2</i>MIDI</span>
                 <div class="src-edit">
                   <div class="segments" id="src-type" role="group" aria-label="Message">
-                    <button data-t="cc" aria-pressed="true">CC</button><button data-t="note" aria-pressed="false">Note</button><button data-t="pitch" aria-pressed="false">Bend</button>
+                    <button data-t="cc" aria-pressed="true">CC</button><button data-t="note" aria-pressed="false">Note</button><button data-t="pitch" aria-pressed="false">Bend</button><button data-t="polyat" aria-pressed="false" title="Poly pressure: buttons on the classic FaderPort and some HUI-era controllers">Press</button>
                   </div>
                   <input id="src-num" class="num" inputmode="numeric" maxlength="4" placeholder="#" aria-label="Number" spellcheck="false" autocomplete="off">
                   <label class="ch">Ch<select id="src-ch" aria-label="Channel"></select></label>
@@ -602,15 +628,12 @@
       <section class="sect" id="focus-sect" aria-label="Channel Focus">
         <div class="head">
           <button class="fold" data-fold="focus" aria-expanded="true"><h3>Channel Focus <small id="focus-count"></small></h3></button>
-          <span class="fold-sum" id="focus-sum"></span>
-          <label class="chip focus-chip" title="The track Channel Focus controls">
-            <i class="swatch-dot" id="focus-color"></i><select id="focus-track" aria-label="Focused track"></select>
-          </label>
-          <button class="switch" id="focus-fb" aria-pressed="false" title="Feedback for every Channel Focus mapping: motorized knobs follow the focused track"><i></i>Feedback</button>
           <button class="pill learn-pill" id="focus-learn" data-learn="focus" aria-pressed="false" title="Learn a Channel Focus mapping. Shift-click or right-click to Hold and learn several">Learn</button>
         </div>
         <div class="body">
-          <div class="sess-row"><button class="switch" data-session="focus" aria-pressed="false" title="Keep Channel Focus inside this LUNA session, so it comes back with the session file, on any machine. Off: one layout shared by every session"><i></i>Save with this session</button></div>
+          <div class="sess-row"><label class="chip focus-chip" title="The track Channel Focus controls">
+            <i class="swatch-dot" id="focus-color"></i><select id="focus-track" aria-label="Focused track"></select>
+          </label><button class="switch" id="focus-fb" aria-pressed="false" title="Feedback for every Channel Focus mapping: motorized knobs follow the focused track"><i></i>Feedback</button><button class="switch" data-session="focus" aria-pressed="false" title="Keep Channel Focus inside this LUNA session, so it comes back with the session file, on any machine. Off: one layout shared by every session"><i></i>Save with this session</button></div>
           <ul class="maps" id="focus-maps"></ul>
         </div>
       </section>
@@ -618,15 +641,12 @@
       <section class="sect" id="plugin-sect" aria-label="Plugins">
         <div class="head">
           <button class="fold" data-fold="plugins" aria-expanded="true"><h3>Plugins <small id="plugin-count"></small></h3></button>
-          <span class="fold-sum" id="plugin-sum"></span>
-          <label class="chip focus-chip plugin-chip" title="The plugin instance the maps control">
-            <select id="plugin-focus" aria-label="Focused plugin"></select>
-          </label>
-          <button class="switch" id="plugin-fb" aria-pressed="false" title="Feedback for the focused plugin's map: motorized knobs follow the instance in focus"><i></i>Feedback</button>
           <button class="pill learn-pill" id="plugin-learn" data-learn="plugin" aria-pressed="false" title="Learn a parameter into this plugin's map: turn a knob in the plugin's window, then on your controller. Shift-click or right-click to Hold">Learn</button>
         </div>
         <div class="body">
-          <div class="sess-row"><button class="switch" data-session="plugins" aria-pressed="false" title="Keep the plugin maps inside this LUNA session, so it comes back with the session file, on any machine. Off: one layout shared by every session"><i></i>Save with this session</button></div>
+          <div class="sess-row"><label class="chip focus-chip plugin-chip" title="The plugin instance the maps control">
+            <select id="plugin-focus" aria-label="Focused plugin"></select>
+          </label><button class="switch" id="plugin-fb" aria-pressed="false" title="Feedback for the focused plugin's map: motorized knobs follow the instance in focus"><i></i>Feedback</button><button class="switch" data-session="plugins" aria-pressed="false" title="Keep the plugin maps inside this LUNA session, so it comes back with the session file, on any machine. Off: one layout shared by every session"><i></i>Save with this session</button></div>
           <ul class="maps" id="plugin-maps"></ul>
           <div class="saved-maps" id="saved-maps"></div>
         </div>
@@ -639,7 +659,7 @@
         <button class="pill" id="rescan" title="Read the session's controls again">Rescan</button>
       </div>
       <div class="body">
-        <input class="search" id="search" type="search" placeholder="Search" spellcheck="false" autocomplete="off">
+        <input class="search" id="search" type="search" placeholder="Search" aria-label="Search parameters" spellcheck="false" autocomplete="off">
         <p class="note warn" id="skipped" hidden></p>
         <div id="groups"></div>
       </div>
@@ -681,20 +701,31 @@
     </div>
     <p>Map any MIDI controller to anything in LUNA.</p>
     <details open><summary>Learning a mapping</summary><div class="doc">
-      <p>Press <b>Learn</b> in a section's header (<kbd>L</kbd> for Mappings). Then, in either order: touch a control in LUNA (or pick one in Parameters), and move a knob, fader or pad. A learn bar opens at the top of that section while it learns.</p>
+      <p>Press <b>Learn</b> on the right of a section's header (<kbd>L</kbd> for Mappings). Then, in either order: touch a control in LUNA (or pick one in Parameters), and move a knob, fader or pad. The section opens and a learn bar appears under its first row while it learns; the button turns blue (<b>Learning</b>).</p>
       <dl>
         <dt>Parameter</dt><dd>What will be controlled: the control you touched or picked.</dd>
-        <dt>MIDI</dt><dd>What controls it. Fills in when you move a control on your controller, or type it: choose CC, Note or Bend, a number (a note can be <kbd>60</kbd> or <kbd>C3</kbd>) and a channel (Any listens on all 16), then <b>Assign</b> or <kbd>Enter</kbd>.</dd>
-        <dt>Hold</dt><dd>Turn on <b>Hold</b> (next to <b>Learn</b> while it learns) (or Shift-click / right-click <b>Learn</b>) to keep learning: after each mapping it waits for the next, so you can map one control after another. Click as many parameters as you like before turning a knob; the last one you clicked is the one that gets mapped. The button turns red (<b>Holding</b>). Turn Hold off, press the button, <b>Stop</b> or <kbd>Esc</kbd> to finish.</dd>
+        <dt>MIDI</dt><dd>What controls it. Fills in when you move a control on your controller, or type it: choose CC, Note, Bend or Press (poly pressure, as the classic FaderPort's buttons send), a number (a note can be <kbd>60</kbd> or <kbd>C3</kbd>) and a channel (Any listens on all 16), then <b>Assign</b> or <kbd>Enter</kbd>.</dd>
+        <dt>Hold</dt><dd>Turn on <b>Hold</b> (in the section's first row while it learns) (or Shift-click / right-click <b>Learn</b>) to keep learning: after each mapping it waits for the next, so you can map one control after another. Click as many parameters as you like before turning a knob; the last one you clicked is the one that gets mapped. The button turns red (<b>Holding</b>). Turn Hold off, press the button, <b>Stop</b> or <kbd>Esc</kbd> to finish.</dd>
         <dt>Done / Esc</dt><dd>Stops learning.</dd>
       </dl>
       <p>One MIDI control drives one thing: learning it again moves it, from any section.</p>
+      <p>Each section's header shows its name and a count, with Learn (or Rescan) on the right; click the name to fold the section. An open section's first row holds its own settings (the filter, the track or plugin, Feedback, Save with this session).</p>
+    </div></details>
+    <details><summary>Keep it running</summary><div class="doc">
+      <p>Mappings work while MIDI Learn is loaded, whether or not you can see it: closing the panel, or switching it to Media, Markers or Lyrics, keeps it working. Showing <b>another</b> browser Add On in the panel unloads it.</p>
+      <dl>
+        <dt>Always on</dt><dd>Use a window (<b>Show as</b>, top left). Closing or minimizing the window keeps it running, and LUNA reopens it at the next launch, so your mappings work from the start.</dd>
+        <dt>Panel and window</dt><dd>They're one MIDI Learn, shown two ways: a change in one (mappings, settings, templates, the look) appears in the other at once. If both are loaded, the one you're using handles your controller; showing it, clicking in it or typing in it is enough. The other takes over if the active one closes.</dd>
+        <dt>Window size</dt><dd>The window can't be made smaller than 340 × 420, so everything stays usable.</dd>
+      </dl>
     </div></details>
     <details><summary>Click &amp; Turn</summary><div class="doc">
       <p>One knob that controls <b>whatever you last clicked or dragged in LUNA</b>: a fader, a pan, a send, a mute or a plugin parameter. Learn it once, then click around. LUNA doesn't report what the mouse hovers over, only what you touch.</p>
       <dl>
         <dt>Pin</dt><dd>Stay on the current control; clicks elsewhere don't move it.</dd>
         <dt>Feedback</dt><dd>On by default. When Click &amp; Turn moves to a new control, that control's value is sent to the knob, so a motorized knob (Roto-Control) turns to it.</dd>
+        <dt>Endless</dt><dd>For an endless encoder: each click moves the control a step from wherever it is, so nothing jumps when the target changes.</dd>
+        <dt>Pickup</dt><dd>After the target changes, the knob does nothing until it reaches the new control's value.</dd>
         <dt>Save with this session</dt><dd>Keep this knob inside the LUNA session, so it comes back with the session file. Off: one Click &amp; Turn knob shared by every session.</dd>
         <dt>×</dt><dd>Removes Click &amp; Turn.</dd>
       </dl>
@@ -702,7 +733,7 @@
     <details><summary>Mappings</summary><div class="doc">
       <p>Fixed mappings: this knob always drives that control on that track, or runs that command.</p>
       <dl>
-        <dt>All / Session / Global</dt><dd>Filter the list. Session mappings are saved inside this LUNA session and come back when it reopens, on any machine. Global mappings work in every session.</dd>
+        <dt>All / Session / Global</dt><dd>In the section's first row: filter the list. Session mappings are saved inside this LUNA session and come back when it reopens, on any machine. Global mappings work in every session.</dd>
         <dt>Commands</dt><dd>While learning, the <b>Commands</b> button in the learn bar opens the list of LUNA commands right there (Play, Record, Undo…), so you can pick one without scrolling down to Parameters.</dd>
         <dt>Templates</dt><dd>In the top bar: save or load your whole layout, every section (see Templates).</dd>
       </dl>
@@ -710,7 +741,7 @@
     <details><summary>Channel Focus</summary><div class="doc">
       <p>A dedicated channel strip on your controller. Its mappings remember <i>which control on a track</i> (the fader, pan, a send, insert 1's Input…) and act on <b>the focused track</b>: the one selected in LUNA. Select another track and the same knobs control it.</p>
       <dl>
-        <dt>Selected / Lock</dt><dd>Follow LUNA's selection, or lock the focus to one track.</dd>
+        <dt>Selected / Lock</dt><dd>The track menu in the section's first row: follow LUNA's selection, or lock the focus to one track.</dd>
         <dt>Feedback</dt><dd>On or off for every Channel Focus mapping at once. On: selecting a track sends its values, so motorized knobs jump to it.</dd>
         <dt>Plugins</dt><dd>A plugin parameter only works on tracks with the same plugin in the same insert slot; elsewhere its row reads "not on …".</dd>
         <dt>Save with this session</dt><dd>Keep Channel Focus inside the LUNA session, so each session can have its own layout. Off: one layout shared by every session.</dd>
@@ -720,8 +751,8 @@
     <details><summary>Plugins</summary><div class="doc">
       <p>Plugin maps: one map per plugin <i>type</i> (UA 1176, Pro-Q…), used by <b>whichever instance of it is in focus</b>. Map your knobs once and they control any 1176 you open, in any session (or only this one, with Save with this session).</p>
       <dl>
-        <dt>Focus</dt><dd>Like Channel Focus: <b>select a track</b> and its plugin with a map is in focus. Turning a knob in another plugin's window switches to that instance until you select another track. Opening a plugin window alone can't: LUNA doesn't tell add-ons which plugin windows are open, only what you touch. The menu can <b>lock</b> one instance.</dd>
-        <dt>Learn</dt><dd>Press <b>Learn</b>, turn a knob in the plugin's window, then one on your controller. Turn on <b>Hold</b> (next to <b>Learn</b> while it learns) to map several parameters in a row.</dd>
+        <dt>Focus</dt><dd>Like Channel Focus: <b>select a track</b> and its plugin with a map is in focus. Turning a knob in another plugin's window switches to that instance until you select another track. Opening a plugin window alone can't: LUNA doesn't tell add-ons which plugin windows are open, only what you touch. The menu in the section's first row can <b>lock</b> one instance.</dd>
+        <dt>Learn</dt><dd>Press <b>Learn</b>, turn a knob in the plugin's window, then one on your controller. Turn on <b>Hold</b> (in the first row while it learns) to map several parameters in a row.</dd>
         <dt>A layer</dt><dd>While a plugin with a map is in focus, its knobs win; the same knobs fall back to your other mappings when it isn't. So eight knobs can mean different things for every plugin.</dd>
         <dt>Feedback</dt><dd>On by default: focusing another instance sends its values, so motorized knobs jump to them.</dd>
         <dt>Save with this session</dt><dd>Keep the plugin maps inside the LUNA session. Off: one set of maps shared by every session.</dd>
@@ -730,14 +761,21 @@
     </div></details>
     <details><summary>Templates</summary><div class="doc">
       <p><b>Templates</b> (top bar) save your whole controller layout, every section: this session's mappings, global mappings, Channel Focus, Click &amp; Turn and plugin maps. <b>Load</b> merges a template in; <b>Replace</b> clears those sections first. <b>Export</b>/<b>Import</b> move templates and everything global to another machine.</p>
+      <p><b>FaderPort (classic)</b> (Built-in) is a ready layout for the original PreSonus FaderPort: the fader, Mute and Solo on the selected track, its automation buttons, the pan knob as Click &amp; Turn, Left/Right to step tracks, and the transport. Its buttons light, and the motor fader follows. It can't be deleted or overwritten.</p>
     </div></details>
     <details><summary>A mapping's settings (the ⌄ on a row)</summary><div class="doc">
       <dl>
         <dt>MIDI</dt><dd>Retype the message, number and channel. Moving it onto another mapping's control replaces that one.</dd>
         <dt>Mode: Follow</dt><dd>Knobs and faders set the value. Buttons fire on the press (for buttons that send on, then off on release).</dd>
-        <dt>Mode: Toggle</dt><dd>Each press flips a switch, or toggles a control between its range ends. Buttons mapped to commands fire on every press of a <i>latching</i> button (sends on, then off on the next press, like a Roto button set to TOGGLE).</dd>
+        <dt>Mode: Toggle</dt><dd>Each press flips a switch, steps a multi-way switch to its next setting (see Steps), or toggles a control between its range ends. Buttons mapped to commands fire on every press of a <i>latching</i> button (sends on, then off on the next press, like a Roto button set to TOGGLE).</dd>
+        <dt>Mode: Endless</dt><dd>For an endless encoder (offered when the MIDI is a CC or Bend): each click moves the control a step up or down from wherever it is, so nothing jumps. Turn the knob slowly once before choosing it, so MIDI Learn can guess its encoding.</dd>
+        <dt>Encoder</dt><dd>Endless only: what one click sends. <b>1 / 127</b> (the most common), <b>1 / 65</b>, <b>65 / 63</b>, or <b>Pitch bend</b>. If a click moves the control far, or the wrong way, try another.</dd>
+        <dt>Speed</dt><dd>Endless only: Fine, Normal or Fast (0.25%, 1% or 4% of the control's travel per click).</dd>
+        <dt>Steps</dt><dd>On a switch with three or more settings, such as an amp's Clean / Crunch / Lead channel. <b>All 3</b>: each press goes to the next setting and wraps around. <b>Ends</b>: flips between the first and last only. Picking either also sets the mode to Toggle. The row's tag reads <b>3 steps</b> while it steps through all of them.</dd>
+        <dt>Button</dt><dd>Toggle on a control: how your pad behaves. <b>Momentary</b> (the default): it sends on, then off when you let go. <b>Latching</b>: it sends on for one press and off for the next. If a pad only works every second press, it's latching: pick Latching.</dd>
         <dt>Range</dt><dd>The lowest and highest MIDI value (0–127) the control can reach. Drag the two caps, or use the arrow keys (Shift for 10).</dd>
-        <dt>Invert</dt><dd>Turning up turns the control down.</dd>
+        <dt>Invert</dt><dd>Turning up turns the control down; a stepped switch steps the other way.</dd>
+        <dt>Pickup</dt><dd>Follow on a knob or fader: the knob does nothing until it reaches the control's value, so nothing jumps. It matters most in Channel Focus, Plugins and Click &amp; Turn, where one knob moves between targets.</dd>
         <dt>Global</dt><dd>Use this mapping in every session (Mappings only).</dd>
         <dt>Feedback</dt><dd>Send LUNA's value back to the controller, so motorized knobs and button lights follow. Off unless turned on (on by default in Channel Focus and Click &amp; Turn). A ↔ on the row shows it's on.</dd>
         <dt>Device</dt><dd>The MIDI input this mapping listens to, and where its feedback goes (the output of the same name). <b>Any input</b> listens to all; feedback then goes to whichever device it last heard from.</dd>
@@ -759,10 +797,11 @@
     </div></details>
     <details><summary>Top bar</summary><div class="doc">
       <dl>
-        <dt>MIDI</dt><dd>Which input MIDI Learn listens to: all, or one device. It is the helper, Web MIDI or LUNA itself, whichever is available (see the MIDI chip's tooltip).</dd>
+        <dt>Show as</dt><dd>In the window's header: the side panel, or a floating window (see Keep it running).</dd>
+        <dt>MIDI</dt><dd>Which input MIDI Learn listens to: all, or one device. MIDI comes from LUNA's MIDI ports, Web MIDI, or LUNA's last-controller values, whichever is best available (see the MIDI chip's tooltip). The last of these can miss a repeated button press and an encoder's clicks, and can't send feedback.</dd>
         <dt>LUNA</dt><dd>Green when connected.</dd>
         <dt>?</dt><dd>This help.</dd>
-        <dt>Colour</dt><dd>The background colour; text turns white on dark ones.</dd>
+        <dt>Colour</dt><dd>The background colour; text turns white on dark ones. <b>Look</b> there switches between MIDI Learn's own look and LUNA's.</dd>
       </dl>
     </div></details>
     <details><summary>Keys</summary><div class="doc">

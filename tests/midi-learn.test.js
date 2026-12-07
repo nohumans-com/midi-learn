@@ -1478,6 +1478,34 @@ describe('saved with the session', () => {
     r.mapper.midi(CC(cc, 64), 'dev');
   };
 
+  it('the side panel and a window show the same mappings: a change in one is adopted by the other', async () => {
+    const panel = await open();
+    const storage = panel.storage; // one machine: the pages share localStorage
+    const win = await open({ engine: panel.engine, storage });
+    // what main.js's sync channel does: each save is handed to the other page, which adopts it
+    const link = (from, to) => {
+      const set = from.sessionStore.set.bind(from.sessionStore);
+      from.sessionStore.set = (k, v) => {
+        set(k, v);
+        to.sessionStore.adopt(k, structuredClone(v));
+        to.mapper.loadStored();
+      };
+    };
+    link(panel, win);
+    link(win, panel);
+    await learnFader(panel, 7);
+    expect(win.mapper.sessionMappings.map((m) => m.source.number)).toEqual([7]);
+    const id = panel.mapper.sessionMappings[0].id;
+    win.mapper.update(id, { feedback: true });
+    expect(panel.mapper.find(id).feedback).toBe(true);
+    // and neither page writes over the other with an older list
+    panel.mapper.update(id, { invert: true });
+    await panel.mapper.flushSession();
+    await win.mapper.flushSession();
+    const again = await open({ engine: panel.engine, storage });
+    expect(again.mapper.find(id)).toMatchObject({ feedback: true, invert: true });
+  });
+
   it('keeps session mappings in the session, not in the machine\'s storage', async () => {
     const r = await open();
     await learnFader(r, 7);
@@ -1668,5 +1696,309 @@ describe('pan on mono and stereo channels', () => {
     expect(logic.resolve(stereo, target('pan_right')).name).toBe('pan_right');
     expect(logic.resolve(mono, target('pan_left')).name).toBe('pan');
     expect(logic.resolve(mono, target('balance')).name).toBe('pan');
+  });
+});
+
+describe('stepped controls (a 3-way switch)', () => {
+  async function stepped({ mode = 'toggle', source = NOTE_ON(36), steps = 3 } = {}) {
+    const ctx = await connected();
+    const vocal = ctx.session.visibleTracks.find((t) => t.name.value === 'Vocal');
+    const fx = await vocal.insert('com.uaudio.uadx.1176');
+    const path = `${fx.path}/controls/channel`;
+    ctx.engine.addControl(path, 'parameter', { discrete: true, value: 0, real: 0, str: 'Clean', automatable: true, normalized: 0 });
+    ctx.engine.setValue(path, 'name', 'Channel');
+    ctx.engine.setValue(path, 'num_steps', steps);
+    ctx.engine.setValue(path, 'string_values', ['Clean', 'Crunch', 'Lead', 'Fuzz'].slice(0, steps));
+    await ctx.settle();
+    await ctx.mapper.rescan();
+    ctx.mapper.setLearning(true);
+    ctx.engine.setValue(path, 'touch_count', 1);
+    await ctx.settle();
+    await Promise.all([...ctx.mapper.loading.values()]);
+    ctx.mapper.midi(source, 'Pads');
+    ctx.engine.setValue(path, 'touch_count', 0);
+    await ctx.settle();
+    const id = ctx.mapper.rows()[0].mapping.id;
+    if (mode) ctx.mapper.update(id, { mode });
+    const step = () => Math.round(ctx.engine.value(path, 'normalized_value') * (steps - 1));
+    const press = async (on, off) => {
+      ctx.mapper.midi(on, 'Pads');
+      if (off) ctx.mapper.midi(off, 'Pads');
+      await ctx.mapper.flush();
+      await ctx.settle();
+    };
+    return { ...ctx, id, path, step, press };
+  }
+
+  it('a pad in Toggle steps through every setting and wraps', async () => {
+    const { mapper, step, press } = await stepped();
+    expect(mapper.rows()[0].mapping.mode).toBe('toggle');
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      await press(NOTE_ON(36), NOTE_OFF(36));
+      seen.push(step());
+    }
+    expect(seen).toEqual([1, 2, 0, 1]);
+  });
+
+  it('a softly hit pad still counts as a press', async () => {
+    const { step, press } = await stepped();
+    await press(NOTE_ON(36, 12), NOTE_OFF(36));
+    expect(step()).toBe(1);
+  });
+
+  it('a CC button (127 then 0) steps once per press; Invert goes the other way', async () => {
+    const { mapper, id, step, press } = await stepped({ source: CC(20, 127) });
+    await press(CC(20, 127), CC(20, 0));
+    expect(step()).toBe(1);
+    mapper.update(id, { invert: true });
+    await press(CC(20, 127), CC(20, 0));
+    await press(CC(20, 127), CC(20, 0));
+    expect(step()).toBe(2); // 1 -> 0 -> wraps to 2
+  });
+
+  it('a latching pad (on one press, off the next) steps on every press once set to Latching', async () => {
+    const { mapper, id, step, press } = await stepped({ source: CC(21, 127) });
+    await press(CC(21, 127));
+    await press(CC(21, 0));
+    expect(step()).toBe(1); // Momentary: only the "on" is a press
+    mapper.update(id, { latching: true });
+    await press(CC(21, 127));
+    await press(CC(21, 0));
+    await press(CC(21, 127));
+    expect(step()).toBe(1); // 1 -> 2 -> wraps to 0 -> 1
+  });
+
+  it('quick presses each move one step, before LUNA answers the last one', async () => {
+    const { mapper, step, press } = await stepped();
+    mapper.midi(NOTE_ON(36), 'Pads');
+    mapper.midi(NOTE_OFF(36), 'Pads');
+    await press(NOTE_ON(36), NOTE_OFF(36));
+    expect(step()).toBe(2);
+  });
+
+  it('stays within the range, and "Ends" keeps the old two-end flip', async () => {
+    const { mapper, id, step, press } = await stepped({ steps: 4 });
+    mapper.update(id, { min: 1 / 3, max: 1 });
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      await press(NOTE_ON(36), NOTE_OFF(36));
+      seen.push(step());
+    }
+    expect(seen).toEqual([1, 2, 3, 1]);
+    mapper.update(id, { steps: 'ends', min: 0, max: 1 });
+    await press(NOTE_ON(36), NOTE_OFF(36));
+    await press(NOTE_ON(36), NOTE_OFF(36));
+    expect(new Set([0, 3]).has(step())).toBe(true);
+  });
+
+  it('knows a 3-way switch from an on/off one', async () => {
+    const { mapper } = await stepped();
+    expect(logic.stepsOf(mapper.rows()[0].entry.control)).toBe(3);
+    const mute = mapper.entries.find((e) => e.channel === 'Vocal' && e.label === 'Mute');
+    expect(logic.stepsOf(mute.control)).toBe(0);
+  });
+});
+
+describe('endless encoders and pickup', () => {
+  async function fader(source = CC(7, 0)) {
+    const ctx = await connected();
+    const entry = ctx.mapper.entries.find((e) => e.channel === 'Vocal' && e.label === 'Fader');
+    ctx.mapper.pick(logic.targetOf(entry));
+    ctx.mapper.midi(source, 'Enc');
+    const id = ctx.mapper.rows()[0].mapping.id;
+    const value = () => ctx.engine.value(entry.path, 'normalized_value');
+    const set = async (v) => {
+      ctx.engine.setValue(entry.path, 'normalized_value', v);
+      await ctx.settle();
+    };
+    const send = async (...msgs) => {
+      for (const m of msgs) ctx.mapper.midi(m, 'Enc');
+      await ctx.mapper.flush();
+      await ctx.settle();
+    };
+    return { ...ctx, entry, id, value, set, send };
+  }
+
+  it('moves one step per click in each encoding, and clamps to the range', async () => {
+    for (const [encoding, up, down] of [['twos', 1, 127], ['signmag', 1, 65], ['offset', 65, 63]]) {
+      const { mapper, id, value, set, send } = await fader();
+      mapper.update(id, { mode: 'relative', encoding, step: 0.1 });
+      await set(0.5);
+      await send(CC(7, up));
+      expect(value()).toBeCloseTo(0.6, 5);
+      await send(CC(7, down), CC(7, down));
+      expect(value()).toBeCloseTo(0.4, 5);
+      mapper.update(id, { max: 0.45 });
+      await send(CC(7, up), CC(7, up));
+      expect(value()).toBeCloseTo(0.45, 5);
+    }
+  });
+
+  it('a pitch-bend encoder turns a control both ways; Invert flips it', async () => {
+    const { mapper, id, value, set, send } = await fader(logic.parseMidi([0xe0, 1, 0]));
+    mapper.update(id, { mode: 'relative', encoding: 'pitch', step: 0.1 });
+    await set(0.5);
+    await send(logic.parseMidi([0xe0, 1, 0]));
+    expect(value()).toBeCloseTo(0.6, 5);
+    await send(logic.parseMidi([0xe0, 0x7f, 0x7f]));
+    expect(value()).toBeCloseTo(0.5, 5);
+    mapper.update(id, { invert: true });
+    await send(logic.parseMidi([0xe0, 1, 0]));
+    expect(value()).toBeCloseTo(0.4, 5);
+  });
+
+  it('guesses the encoding from what the knob last sent', async () => {
+    const { mapper, id } = await fader(CC(7, 65));
+    expect(mapper.encodingFor(mapper.find(id).source)).toBe('signmag');
+    expect(mapper.encodingFor({ device: null, type: 'pitch', channel: null, number: 0 })).toBe('pitch');
+  });
+
+  it('turning Endless on clears feedback, which an encoder has no position for', async () => {
+    const { mapper, id } = await fader();
+    mapper.update(id, { feedback: true });
+    mapper.update(id, { mode: 'relative', encoding: 'twos' });
+    expect(mapper.find(id).feedback).toBeUndefined();
+    expect(mapper.canFeedback(mapper.find(id))).toBe(false);
+  });
+
+  it('with Pickup, a knob far from the fader does nothing until it reaches it', async () => {
+    const { mapper, id, value, set, send } = await fader();
+    mapper.update(id, { takeover: true });
+    await set(0.3);
+    await send(CC(7, 115)); // ~0.9: far above
+    expect(value()).toBeCloseTo(0.3, 5);
+    await send(CC(7, 100), CC(7, 20)); // crosses 0.3 on the way down: picked up
+    expect(value()).toBeCloseTo(20 / 127, 5);
+    await send(CC(7, 60));
+    expect(value()).toBeCloseTo(60 / 127, 5);
+  });
+
+  it('without Pickup the fader jumps to the knob, as before', async () => {
+    const { value, set, send } = await fader();
+    await set(0.3);
+    await send(CC(7, 115));
+    expect(value()).toBeCloseTo(115 / 127, 5);
+  });
+});
+
+describe('FaderPort (classic)', () => {
+  async function faderport() {
+    const engine = new Luna.MockEngine();
+    engine.addSession('abc', { name: 'Demo', tracks: ['Vocal', 'Bass'], packageUid: 'pkg_abc' });
+    await engine.settled();
+    const luna = await Luna.connect({ port_: engine.port() });
+    const session = await luna.session();
+    const sent = [];
+    const storage = logic.memoryStore();
+    const mapper = new logic.Mapper(session, {
+      storage,
+      subscribe: (p, fn) => luna.raw.subscribe(p, fn, { recursive: true }),
+      send: (device, bytes) => (sent.push({ device, bytes }), true),
+      feedbackHoldMs: 20,
+    });
+    await mapper.start();
+    const settle = async () => {
+      await mapper.settled();
+      await engine.settled();
+      await luna.settled();
+    };
+    const fp = (bytes) => mapper.midi(logic.parseMidi(bytes), 'FaderPort');
+    return { engine, luna, session, mapper, sent, settle, fp, storage };
+  }
+
+  it('lists a built-in layout that loads, can be neither deleted nor exported, and goes on the connected FaderPort', async () => {
+    const { mapper, storage } = await faderport();
+    expect(mapper.templates()).toEqual([]);
+    const [t] = mapper.builtinTemplates();
+    expect(t).toMatchObject({ name: 'FaderPort (classic)', builtin: true });
+    expect(mapper.saveTemplate('FaderPort (classic)')).toBe(false);
+    mapper.deleteTemplate('FaderPort (classic)');
+    expect(mapper.builtinTemplates()).toHaveLength(1);
+    mapper.applyTemplate('FaderPort (classic)', { device: 'PreSonus FaderPort' });
+    expect(mapper.focusMappings.map((m) => m.target.label)).toEqual(['Fader', 'Mute', 'Solo', 'Automation Read', 'Automation Write', 'Automation Touch', 'Automation Off']);
+    expect(mapper.globalMappings.map((m) => m.target.command)).toEqual(['play', 'stop', 'toggleRecord', 'returnToZero', 'toggleLoop', 'undo', 'selectPreviousTrack', 'selectNextTrack']);
+    expect(mapper.mighty).toMatchObject({ mode: 'relative', encoding: 'pitch', source: { type: 'pitch', device: 'PreSonus FaderPort' } });
+    expect([...mapper.focusMappings, ...mapper.globalMappings].every((m) => m.source.device === 'PreSonus FaderPort')).toBe(true);
+    expect(mapper.exportAll().templates).toEqual([]);
+    expect(storage.get(logic.KEYS.templates) ?? []).toEqual([]);
+  });
+
+  it('its buttons, fader and pan knob drive LUNA, and its lights and motor follow', async () => {
+    const { engine, session, mapper, sent, settle, fp } = await faderport();
+    mapper.applyTemplate('FaderPort (classic)');
+    await settle();
+    const vocal = session.visibleTracks[0];
+    await session.context.selectionTracks.set([vocal.id]);
+    await session.context.lastSelectedTrack.set(vocal.id);
+    await settle();
+    sent.length = 0;
+    // Mute: a press (1), a release (0); its LED lights on the LED number.
+    fp([0xa0, 18, 1]);
+    fp([0xa0, 18, 0]);
+    await mapper.flush();
+    await settle();
+    const mute = `${vocal.path}/outputs/main/controls/mute`;
+    expect(engine.value(mute, 'real_value')).toBe(true);
+    await new Promise((r) => setTimeout(r, 40)); // the light waits for the hand, like any feedback
+    await settle();
+    expect(sent).toContainEqual({ device: 'FaderPort', bytes: [0xa0, 21, 1] });
+    // The fader, 14-bit.
+    fp([0xb0, 0, 64]);
+    fp([0xb0, 32, 0]);
+    await mapper.flush();
+    await settle();
+    expect(engine.value(`${vocal.path}/outputs/main/controls/gain`, 'normalized_value')).toBeCloseTo(8192 / 16383, 3);
+    // Next track, then the motor follows the new track's fader, MSB then LSB.
+    sent.length = 0;
+    fp([0xa0, 21, 1]);
+    fp([0xa0, 21, 0]);
+    await mapper.flush();
+    await settle();
+    expect(session.focusedTrack.value?.name.value).toBe('Bass');
+    await new Promise((r) => setTimeout(r, 40));
+    await settle();
+    const fader = sent.filter((s) => s.bytes[0] === 0xb0);
+    expect(fader.map((s) => s.bytes[1])).toEqual([0, 32]);
+  });
+
+  it('holds the motor while the fader is touched, and corrects it on release', async () => {
+    const { engine, session, mapper, sent, settle, fp } = await faderport();
+    mapper.applyTemplate('FaderPort (classic)');
+    const vocal = session.visibleTracks[0];
+    await session.context.selectionTracks.set([vocal.id]);
+    await session.context.lastSelectedTrack.set(vocal.id);
+    fp([0xb0, 0, 10]); // heard once, so its feedback knows the device
+    await mapper.flush();
+    await settle();
+    await new Promise((r) => setTimeout(r, 40));
+    sent.length = 0;
+    fp([0xa0, 127, 1]); // touch
+    engine.setValue(`${vocal.path}/outputs/main/controls/gain`, 'normalized_value', 0.25); // automation moves it
+    await settle();
+    await new Promise((r) => setTimeout(r, 40));
+    await settle();
+    expect(sent.filter((s) => s.bytes[0] === 0xb0)).toEqual([]);
+    fp([0xa0, 127, 0]); // let go
+    await settle();
+    expect(sent.filter((s) => s.bytes[0] === 0xb0).map((s) => s.bytes)).toEqual([[0xb0, 0, Math.round(0.25 * 16383) >> 7], [0xb0, 32, Math.round(0.25 * 16383) & 127]]);
+  });
+
+  it('sends 14-bit feedback to the FaderPort only, never to other controllers', async () => {
+    const { mapper } = await faderport();
+    const m = { source: { device: 'Roto-Control', type: 'cc14', channel: 1, number: 0 }, target: { kind: 'control' }, mode: 'absolute' };
+    expect(mapper.canFeedback(m)).toBe(false);
+    expect(mapper.canFeedback({ ...m, source: { ...m.source, device: 'FaderPort' } })).toBe(true);
+  });
+});
+
+describe('keeps running with the panel closed', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  it('runs at full speed while hidden, and can live in a window as well as the side panel', () => {
+    expect(manifest.run_hidden).toBe(true);
+    expect(manifest.target).toBe('browser');
+    expect(manifest.targets).toEqual(expect.arrayContaining(['browser', 'window']));
+    // LUNA after 3.1.2 unloads a closed Add On by default; mappings must keep working, so say so.
+    expect(manifest.unload_on_close).toBe(false);
   });
 });

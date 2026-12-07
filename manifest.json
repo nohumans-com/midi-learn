@@ -4,7 +4,7 @@
     "name": "MIDI Learn",
     "title": "MIDI Learn",
     "manufacturer": "No Humans",
-    "version": "0.4.3",
+    "version": "0.5.0",
     "sdk_version": "3.1.2",
     "min_luna_version": "3.1.1",
     "engines": [
@@ -13,11 +13,20 @@
     "html": "index.html",
     "icon": "icon.png",
     "target": "browser",
+    "targets": [
+        "browser",
+        "window"
+    ],
+    "run_hidden": true,
+    "unload_on_close": false,
     "width": 360,
     "height": 720,
+    "min_width": 340,
+    "min_height": 420,
     "description": "Map any MIDI controller to faders, plugin parameters and commands. Mappings are saved with the session.",
     "categories": [
         "MIDI",
         "Control"
-    ]
+    ],
+    "screenshot": "screenshot.png"
 }

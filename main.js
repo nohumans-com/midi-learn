@@ -3,20 +3,41 @@
 // what logic.js's Mapper holds. Every listener is released when the session changes.
 
 const $ = (id) => document.getElementById(id);
-// Settings live in the webview's localStorage.
+// Settings live in LUNA's preferences (they survive an update of the Add On), mirrored in the
+// webview's localStorage (AddOnLogic.SharedStore).
 // A ?demo page runs on an in-page mock session. It must never touch the user's real setup, so
 // it never sends MIDI out (feedback).
 const DEMO = new URLSearchParams(location.search).has('demo');
 /** Which build of the page is running, so a stale page is obvious. */
 const BUILD = '2026-10-26.1';
 const local = AddOnLogic.localStore();
-const store = {
-  get: (key) => local.get(key),
-  set: (key, value) => local.set(key, value),
-};
+// The context is set once connected (a ?demo page never gets one: it must not touch the real setup).
+const store = new AddOnLogic.SharedStore({ local, onError: (e) => report(`settings in LUNA: ${e.code ?? ''} ${e.message}`) });
 const PREFS = 'midilearn.prefs';
 const prefs = { device: '', filter: 'all', fold: {}, ...(store.get(PREFS) ?? {}) };
 const savePrefs = () => store.set(PREFS, prefs);
+
+// The side panel and a window are two views of one MIDI Learn, never two instances: whatever one
+// saves (mappings, globals, templates, the session's settings, preferences, the look) or locks,
+// the other takes at once, over this channel, so both always show the same. The page that saved
+// it writes it to LUNA; the others only adopt it. A ?demo page is on its own.
+const sync = !DEMO && typeof BroadcastChannel === 'function' ? new BroadcastChannel('midilearn.sync') : undefined;
+let adopting = false; // applying another page's change: don't send it back
+const tell = (msg) => {
+  if (!sync || adopting) return;
+  try {
+    sync.postMessage(msg);
+  } catch (e) {
+    report(`sync: ${e.message}`);
+  }
+};
+{
+  const set = store.set.bind(store);
+  store.set = (k, v) => {
+    set(k, v);
+    tell({ store: 'shared', key: k, value: v });
+  };
+}
 
 let luna;
 let session;
@@ -68,6 +89,35 @@ function toast(text, error = false) {
 //           repeated identical message can be missed. Input only: no feedback.
 const midiIn = { via: 'none', inputs: [], lastHit: 0, access: undefined, ready: false, stops: [], listeningTo: '', lastStops: [] };
 
+// One MIDI Learn page acts on MIDI at a time (AddOnLogic.Ownership): the side panel and a window
+// can both be loaded (MIDI Learn keeps running when it's closed), and both would answer every knob.
+// (What they show and save is kept the same by the sync channel above.)
+// The page in use owns MIDI: showing it, focusing it or touching it takes over, quietly. A page in
+// the background stands by, and takes over if the owner goes quiet. A ?demo page is on its own.
+const ownership = new AddOnLogic.Ownership({
+  channel: !DEMO && typeof BroadcastChannel === 'function' ? new BroadcastChannel('midilearn.owner') : undefined,
+  onChange: (owner) => {
+    report(owner ? 'this page owns MIDI again' : 'another MIDI Learn page owns MIDI: standing by');
+    if (owner) {
+      greeted.clear(); // set profiled controllers up again, and bring every LED and fader up to date
+      greetProfiled();
+      mapper?.syncFeedback();
+    }
+  },
+});
+setInterval(() => ownership.beat(), ownership.beatMs);
+window.addEventListener('pagehide', () => ownership.leave());
+const owns = () => ownership.owner;
+const useThisPage = () => {
+  if (!owns()) ownership.claim();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') useThisPage();
+});
+window.addEventListener('focus', useThisPage);
+document.addEventListener('pointerdown', useThisPage, true); // before the click it starts (Learn, say)
+document.addEventListener('keydown', useThisPage, true);
+
 /** A message from `source` counts only while that source is the live one. */
 const from = (source) => (data, device) => {
   if (midiIn.via === source) onMidi(data, device);
@@ -89,7 +139,7 @@ function outputDevice(name) {
  * that has gone with success, so the device is looked up on every send.
  */
 function sendMidi(device, bytes) {
-  if (DEMO) return false;
+  if (DEMO || !owns()) return false;
   try {
     const out = luna && outputDevice(device);
     if (out) {
@@ -121,6 +171,7 @@ window.addEventListener('error', (e) => report(`error: ${e.message} at ${e.filen
 window.addEventListener('unhandledrejection', (e) => report(`unhandled: ${e.reason?.code ?? ''} ${e.reason?.message ?? e.reason}`));
 
 function onMidi(data, device) {
+  if (!owns()) return;
   if (prefs.device && !AddOnLogic.sameDevice(device, prefs.device)) return;
   const msg = AddOnLogic.parseMidi(data);
   if (!msg) return;
@@ -148,9 +199,34 @@ function chooseVia() {
   midiIn.via = via;
   midiIn.inputs = [...new Set(names)];
   renderDevices();
+  greetProfiled();
   if (via !== was) {
     report(`MIDI via ${via}: ${midiIn.inputs.length} input(s)`);
     mapper?.syncFeedback();
+  }
+}
+
+/**
+ * Controllers with a profile (AddOnLogic.DEVICE_PROFILES, the classic FaderPort): when one appears,
+ * send what puts it in the right mode, and point to its built-in layout if nothing uses it yet.
+ * Once per appearance: unplugged and plugged back in, it is set up again.
+ */
+const greeted = new Set();
+function greetProfiled() {
+  if (!owns()) return;
+  for (const name of [...greeted]) if (!midiIn.inputs.includes(name)) greeted.delete(name);
+  for (const name of midiIn.inputs) {
+    const p = AddOnLogic.profileFor(name);
+    if (!p || greeted.has(name)) continue;
+    const sent = (p.init ?? []).every((bytes) => sendMidi(name, bytes));
+    if (p.init?.length && !sent) {
+      report(`${p.name}: no MIDI out to ${name}, so it can't be put in native mode from here`);
+      continue; // try again when an output shows up
+    }
+    greeted.add(name);
+    report(`${p.name} on ${name}: native mode`);
+    const used = mapper?.all().some((m) => AddOnLogic.sameDevice(m.source.device, name));
+    if (mapper && !used) toast(`${p.name} connected. Templates has a layout for it.`);
   }
 }
 
@@ -391,17 +467,19 @@ function paintLearnBar(on) {
   bar.classList.toggle('no-cmd', mode !== 'map');
   if (!on || mode !== 'map') setCmdList(false);
   const done = on && mapper?.latch ? 'Stop' : 'Done';
-  // Hold sits just right of the learning section's Learn button, only while it learns. Click & Turn
+  // Hold sits in the learning section's tools row (its first row), only while it learns. Click & Turn
   // is one knob, so it has no Hold.
   const hold = $('learn-hold');
-  const pill = document.querySelector(`.learn-pill[data-learn="${mode}"]`);
-  hold.hidden = !(on && mode !== 'mighty' && pill);
-  if (!hold.hidden && pill.nextElementSibling !== hold) pill.after(hold);
+  const row = $(LEARN_SECTIONS[mode])?.querySelector(':scope > .body > .sess-row');
+  hold.hidden = !(on && mode !== 'mighty' && row);
+  if (!hold.hidden && hold.parentElement !== row) row.insertBefore(hold, row.querySelector('[data-session]'));
   hold.setAttribute('aria-pressed', String(!!(on && mapper?.latch)));
   if ($('learn-done').textContent !== done) $('learn-done').textContent = done;
   if (on) {
     const body = $(LEARN_SECTIONS[mode])?.querySelector(':scope > .body');
-    if (body && bar.parentElement !== body) body.insertBefore(bar, body.firstChild);
+    // The learn bar goes just under the section's tools row.
+    const after = body?.querySelector(':scope > .sess-row');
+    if (body && bar.parentElement !== body) body.insertBefore(bar, after ? after.nextSibling : body.firstChild);
     // Learning in a folded section opens it, so the learn bar is in view.
     if (prefs.fold[LEARN_FOLDS[mode]]) {
       prefs.fold = { ...prefs.fold, [LEARN_FOLDS[mode]]: false };
@@ -600,7 +678,9 @@ function resetLists() {
 function structure(list) {
   return JSON.stringify([
     prefs.filter,
-    list.map((r) => [r.mapping.id, r.mapping.source.type, r.mapping.source.number, r.mapping.source.channel, r.mapping.target, r.missing, r.entry?.path, r.entry?.switch]),
+    // The mode decides which edit rows a mapping has (Encoder and Speed for Endless) and the Steps hint.
+    list.map((r) => [r.mapping.id, r.mapping.source.type, r.mapping.source.number, r.mapping.source.channel, r.mapping.target, r.mapping.mode, r.missing, r.entry?.path, r.entry?.switch, AddOnLogic.stepsOf(r.entry?.control)]),
+    midiIn.via === 'last',
   ]);
 }
 
@@ -629,23 +709,6 @@ function paintMaps() {
   paintFocusHead();
   paintPluginHead(fp);
   paintMighty(all.find((r) => r.mighty), now);
-  paintSummaries(all, regular);
-}
-
-/** What each folded section shows in its header: what it's controlling right now, if anything. */
-function paintSummaries(all, regular) {
-  const put = (id, text) => $(id).textContent !== text && ($(id).textContent = text);
-  const mighty = all.find((r) => r.mighty);
-  // What's controlled comes first, so it survives the ellipsis in a narrow column.
-  put('mighty-sum', mighty ? (mighty.entry ? `${mighty.target} · ${mighty.where}${mighty.hold ? ' · held' : ''} (${mighty.source})` : `Click a control (${mighty.source})`) : '');
-  const last = regular.filter((r) => r.movedAt).sort((a, b) => b.movedAt - a.movedAt)[0];
-  put('maps-sum', last ? `${last.target} · ${last.where} (${last.source})` : regular.length ? `${regular.length} mapping${regular.length === 1 ? '' : 's'}` : '');
-  const focus = all.filter((r) => r.focus);
-  const track = mapper.focusTrack()?.name.value;
-  const fp = mapper.focusPlugin();
-  const active = mapper.activePluginMappings().length;
-  put('plugin-sum', fp ? `${fp.pluginName} · ${fp.channel} · ${fp.area.split(' · ')[0]}${mapper.pluginLock ? ' (locked)' : ''} · ${active} control${active === 1 ? '' : 's'}` : mapper.pluginMappings.length ? `${mapper.pluginMaps().length} saved map${mapper.pluginMaps().length === 1 ? '' : 's'}` : '');
-  put('focus-sum', focus.length ? `${track ?? 'No track'}${mapper.focusLock ? ' (locked)' : ''} · ${focus.length} control${focus.length === 1 ? '' : 's'}` : '');
 }
 
 // ---- Saved with the session ----------------------------------------------------------------
@@ -694,6 +757,13 @@ function paintMighty(r, now) {
   $('mighty-where').textContent = r.hold ? `${r.where} · held` : r.where;
   $('mighty-hold').setAttribute('aria-pressed', String(!!r.hold));
   $('mighty-fb').setAttribute('aria-pressed', String(!!r.mapping.feedback));
+  // An endless encoder has no position to send back, and nothing to pick up.
+  const endless = r.mapping.mode === 'relative';
+  $('mighty-fb').hidden = endless;
+  $('mighty-pick').hidden = endless;
+  $('mighty-endless').hidden = !endless && !ENDLESS_SOURCES.includes(r.mapping.source.type);
+  $('mighty-endless').setAttribute('aria-pressed', String(endless));
+  $('mighty-pick').setAttribute('aria-pressed', String(!!r.mapping.takeover));
   card.classList.toggle('hit', now - r.movedAt < 160);
   const path = r.entry?.path;
   if (path !== mightyBound) {
@@ -724,6 +794,16 @@ $('mighty-fb').onclick = () => {
   if (!mapper?.mighty) return;
   $('mighty-fb').setAttribute('aria-pressed', String(!mapper.mighty.feedback));
   mapper.update(mapper.mighty.id, { feedback: !mapper.mighty.feedback });
+};
+$('mighty-endless').onclick = () => {
+  const m = mapper?.mighty;
+  if (!m) return;
+  mapper.update(m.id, m.mode === 'relative' ? { mode: 'absolute', feedback: true } : endlessPatch(m));
+};
+$('mighty-pick').onclick = () => {
+  if (!mapper?.mighty) return;
+  $('mighty-pick').setAttribute('aria-pressed', String(!mapper.mighty.takeover));
+  mapper.update(mapper.mighty.id, { takeover: !mapper.mighty.takeover });
 };
 $('mighty-x').onclick = () => {
   if (!mapper?.mighty) return;
@@ -830,12 +910,23 @@ function paintRow(li, r) {
   const set = (el, attr, value) => el && el.getAttribute(attr) !== value && el.setAttribute(attr, value);
   q('.tag.fb').hidden = !m.feedback;
   q('.tag.global').hidden = !r.global;
-  const mode = MODES[m.mode] ?? m.mode;
+  const steps = stepsFor(r);
+  const mode = modeTag(m, steps);
   if (q('.tag.mode').textContent !== mode) q('.tag.mode').textContent = mode;
+  q('.tag.mode').classList.toggle('stepped', stepping(m, steps));
+  set(q('.tag.mode'), 'title', stepping(m, steps) ? `Each press goes to the next of ${steps} settings` : '');
+  const hint = q('.steps-lbl .hint');
+  const hintText = stepping(m, steps) ? `Each press goes to the next of the ${steps} settings` : m.mode === 'toggle' ? 'Each press flips between the first and last setting' : 'Pick one to step with a button or pad';
+  if (hint && hint.textContent !== hintText) hint.textContent = hintText;
   li.classList.toggle('learned', mapper.lastLearned === m.id);
   li.querySelectorAll('.mode-seg button').forEach((b) => set(b, 'aria-pressed', String(modeIs(m, b.dataset.mode))));
   set(q('.inv'), 'aria-pressed', String(!!m.invert));
-  set(q('.fb'), 'aria-pressed', String(!!m.feedback));
+  set(q('.pick'), 'aria-pressed', String(!!m.takeover));
+  li.querySelectorAll('.speed-seg button').forEach((b) => set(b, 'aria-pressed', String(speedOf(m) === b.dataset.speed)));
+  li.querySelectorAll('.latch-seg button').forEach((b) => set(b, 'aria-pressed', String(!!m.latching === (b.dataset.latch === 'latching'))));
+  li.querySelectorAll('.steps-seg button').forEach((b) => set(b, 'aria-pressed', String(m.mode === 'toggle' && (m.steps === 'ends') === (b.dataset.steps === 'ends'))));
+  set(q('.switch.fb'), 'aria-pressed', String(!!m.feedback));
+  q('.range')?.syncRange?.(Math.round(m.min * 127), Math.round(m.max * 127));
   set(q('.glob'), 'aria-pressed', String(r.global));
   const dev = q('.dev');
   if (dev && document.activeElement !== dev && dev.value !== (m.source.device ?? '')) dev.value = m.source.device ?? '';
@@ -865,7 +956,15 @@ function wireRange(root, lo, hi, commit) {
     v[end] = end === 'lo' ? Math.min(n, v.hi) : Math.max(n, v.lo);
     paint();
   };
-  const done = () => (v.lo !== lo || v.hi !== hi) && commit(v.lo, v.hi);
+  // Commit when the range differs from the last one committed (not the one the row was built
+  // with: the row isn't rebuilt after a range change, so 127 -> 40 -> 127 must commit twice).
+  const saved = { lo, hi };
+  const done = () => {
+    if (v.lo === saved.lo && v.hi === saved.hi) return;
+    saved.lo = v.lo;
+    saved.hi = v.hi;
+    commit(v.lo, v.hi);
+  };
   const at = (e) => {
     const r = track.getBoundingClientRect();
     return ((e.clientX - r.left) / r.width) * 127;
@@ -890,6 +989,14 @@ function wireRange(root, lo, hi, commit) {
     drag = undefined;
     done();
   };
+  // The mapping's range changed some other way (the other MIDI Learn page, a template): show it,
+  // unless the user is mid-drag. An edit not yet committed (arrow keys before key-up) is kept.
+  root.syncRange = (lo2, hi2) => {
+    if (drag || (lo2 === saved.lo && hi2 === saved.hi)) return;
+    saved.lo = v.lo = lo2;
+    saved.hi = v.hi = hi2;
+    paint();
+  };
   for (const end of ['lo', 'hi']) {
     caps[end].onkeydown = (e) => {
       const step = e.shiftKey ? 10 : 1;
@@ -903,13 +1010,34 @@ function wireRange(root, lo, hi, commit) {
   paint();
 }
 
-const MODES = { absolute: 'Follow', toggle: 'Toggle', trigger: 'Follow' }; // 'trigger' is a button's older name for Follow
-/** Which Mode button is lit: Toggle, or Follow for anything else. */
-const modeIs = (m, k) => (k === 'toggle') === (m.mode === 'toggle');
+const MODES = { absolute: 'Follow', toggle: 'Toggle', trigger: 'Follow', relative: 'Endless' }; // 'trigger' is a button's older name for Follow
+/** Which Mode button is lit: Toggle, Endless, or Follow for anything else. */
+/** How many settings a mapping's target steps through (a 3-way switch: 3), else 0. */
+const stepsFor = (r) => (r.mapping.target.kind === 'control' || r.mapping.target.kind === 'focus' || r.mapping.target.kind === 'plugin' ? AddOnLogic.stepsOf(r.entry?.control) : 0);
+/** Whether a Toggle mapping steps through every setting of a multi-way switch (not just its ends). */
+const stepping = (m, steps) => !!steps && m.mode === 'toggle' && m.steps !== 'ends';
+/** The row's mode tag: "3 steps" when a press steps through a multi-way switch, else the mode's name. */
+const modeTag = (m, steps) => (stepping(m, steps) ? `${steps} steps` : MODES[m.mode] ?? m.mode);
+const modeIs = (m, k) => (k === 'toggle' || k === 'relative' ? m.mode === k : m.mode !== 'toggle' && m.mode !== 'relative');
 const MODE_TIPS = {
   absolute: 'Control: follows the knob or fader. Button: fires on the press (buttons that send on, then off on release).',
-  toggle: 'Control: each press flips it. Button: fires on every press of a latching button (sends on, then off on the next press).',
+  toggle: 'Control: each press flips it, or steps to its next setting. Button: fires on every press of a latching button (sends on, then off on the next press).',
+  relative: 'An endless encoder: each click moves the control a step up or down, from wherever it is, so nothing jumps.',
 };
+/** How an endless encoder writes a click, as the edit panel names it. */
+const ENCODINGS = { twos: '1 / 127', signmag: '1 / 65', offset: '65 / 63', pitch: 'Pitch bend' };
+const ENCODING_TIPS = 'What the encoder sends for one click up / one click down. Check its manual, or try each until a slow turn moves one step at a time.';
+const SPEEDS = { fine: 'Fine', normal: 'Normal', fast: 'Fast' };
+/** Which Speed button is lit for a mapping's step (a step typed elsewhere lights the nearest). */
+const speedOf = (m) => {
+  const step = m.step ?? AddOnLogic.RELATIVE_SPEEDS.normal;
+  return Object.entries(AddOnLogic.RELATIVE_SPEEDS).reduce((a, b) => (Math.abs(b[1] - step) < Math.abs(a[1] - step) ? b : a))[0];
+};
+/** A mapping's sources that can be an endless encoder. */
+const ENDLESS_SOURCES = ['cc', 'cc14', 'pitch'];
+/** The patch that makes a mapping Endless: the encoding guessed from what the knob last sent. */
+const endlessPatch = (m) => ({ mode: 'relative', encoding: m.encoding ?? mapper.encodingFor(m.source), step: m.step ?? AddOnLogic.RELATIVE_SPEEDS.normal });
+const LAST_WARNING = 'This LUNA passes on only changes in MIDI values, so an encoder turned one way (the same value again and again) may skip clicks. A LUNA with MIDI ports for Add Ons hears every click.';
 
 function buildList(state, list, total) {
   state.bind.clear();
@@ -940,21 +1068,35 @@ function buildList(state, list, total) {
     // press of a latching button.
     const buttonTarget = m.target.kind === 'command' || (m.target.kind === 'automation' && m.target.action !== 'knob');
     const continuous = isControl && r.entry && !r.entry.switch;
+    const steps = isControl ? AddOnLogic.stepsOf(r.entry?.control) : 0;
+    const endless = isControl && ENDLESS_SOURCES.includes(m.source.type);
+    const modes = ['absolute', 'toggle', ...(endless || m.mode === 'relative' ? ['relative'] : [])];
+    const relative = m.mode === 'relative';
+    const encodings = Object.keys(ENCODINGS).filter((k) => (k === 'pitch') === (m.source.type === 'pitch') || m.encoding === k);
     li.innerHTML = `
       <div class="row">
         <span class="src" title="${esc(`${r.source}, channel ${r.channel}${r.device ? `, ${r.device}` : ', any input'}`)}">${esc(r.source)}</span>
         <span class="tgt"><b>${esc(r.target)}</b><small>${esc(r.missing ? `${r.where} · ${r.missingWhy}` : r.where)}</small></span>
         <span class="val">${isControl ? `<span class="d">${esc(r.display)}</span>${continuous ? '<span class="meter"><i></i></span>' : ''}` : r.automation ? `<span class="d">${esc(r.display)}</span>` : ''}</span>
-        <span class="tags"><span class="tag fb" title="Feedback on: the controller follows LUNA"${m.feedback ? '' : ' hidden'}>${FB_ICON}</span><span class="tag global"${r.global ? '' : ' hidden'}>Global</span><span class="tag mode">${MODES[m.mode] ?? m.mode}</span><button class="more" aria-label="Edit mapping" aria-expanded="${openRows.has(m.id)}">${CHEVRON}</button><button class="x" aria-label="Delete mapping">${X}</button></span>
+        <span class="tags"><span class="tag fb" title="Feedback on: the controller follows LUNA"${m.feedback ? '' : ' hidden'}>${FB_ICON}</span><span class="tag global"${r.global ? '' : ' hidden'}>Global</span><span class="tag mode${stepping(m, steps) ? ' stepped' : ''}" title="${stepping(m, steps) ? `Each press goes to the next of ${steps} settings` : ''}">${esc(modeTag(m, steps))}</span><button class="more" aria-label="Edit mapping" aria-expanded="${openRows.has(m.id)}">${CHEVRON}</button><button class="x" aria-label="Delete mapping">${X}</button></span>
       </div>
       <div class="edit">
-        <div class="lbl">MIDI<span class="line src-line"><select class="s-type" aria-label="Message">${[['cc', 'CC'], ['note', 'Note'], ['pitch', 'Bend'], ['program', 'Program']].map(([k, v]) => `<option value="${k}"${m.source.type === k ? ' selected' : ''}>${v}</option>`).join('')}</select><input class="s-num" inputmode="numeric" maxlength="4" aria-label="Number" value="${esc(m.source.type === 'pitch' ? '' : m.source.type === 'note' ? AddOnLogic.noteName(m.source.number) : m.source.type === 'program' ? m.source.number + 1 : m.source.number)}"${m.source.type === 'pitch' ? ' disabled' : ''}><select class="s-ch" aria-label="Channel"><option value="">Any ch</option>${Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}"${m.source.channel === i + 1 ? ' selected' : ''}>Ch ${i + 1}</option>`).join('')}</select></span></label>
-        ${isControl || buttonTarget ? `<div class="lbl">Mode<span class="line"><span class="segments mode-seg">${['absolute', 'toggle'].map((k) => `<button data-mode="${k}" aria-pressed="${modeIs(m, k)}" title="${MODE_TIPS[k]}">${MODES[k]}</button>`).join('')}</span></span></div>` : ''}
+        <div class="lbl">MIDI<span class="line src-line"><select class="s-type" aria-label="Message">${[['cc', 'CC'], ['note', 'Note'], ['pitch', 'Bend'], ['program', 'Program'], ['polyat', 'Pressure'], ...(m.source.type === 'cc14' ? [['cc14', '14-bit CC']] : [])].map(([k, v]) => `<option value="${k}"${m.source.type === k ? ' selected' : ''}>${v}</option>`).join('')}</select><input class="s-num" inputmode="numeric" maxlength="4" aria-label="Number" value="${esc(m.source.type === 'pitch' ? '' : m.source.type === 'note' ? AddOnLogic.noteName(m.source.number) : m.source.type === 'program' ? m.source.number + 1 : m.source.number)}"${m.source.type === 'pitch' ? ' disabled' : ''}><select class="s-ch" aria-label="Channel"><option value="">Any ch</option>${Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}"${m.source.channel === i + 1 ? ' selected' : ''}>Ch ${i + 1}</option>`).join('')}</select></span></label>
+        ${isControl || buttonTarget ? `<div class="lbl">Mode<span class="line"><span class="segments mode-seg">${(isControl ? modes : ['absolute', 'toggle']).map((k) => `<button data-mode="${k}" aria-pressed="${modeIs(m, k)}" title="${MODE_TIPS[k]}">${MODES[k]}</button>`).join('')}</span></span></div>` : ''}
+        ${relative ? `<div class="lbl" title="${ENCODING_TIPS}">Encoder<span class="line"><select class="enc" aria-label="Encoder">${encodings.map((k) => `<option value="${k}"${(m.encoding ?? 'twos') === k ? ' selected' : ''}>${ENCODINGS[k]}</option>`).join('')}</select></span></div>
+        <div class="lbl">Speed<span class="line"><span class="segments speed-seg">${Object.keys(SPEEDS).map((k) => `<button data-speed="${k}" aria-pressed="${speedOf(m) === k}">${SPEEDS[k]}</button>`).join('')}</span></span></div>
+        ${midiIn.via === 'last' ? `<p class="note warn">${LAST_WARNING}</p>` : ''}` : ''}
+        ${steps ? `<div class="lbl steps-lbl" title="A button press goes to the next setting and wraps around, or flips between the first and last. Picking one sets the mode to Toggle">Steps<span class="line"><span class="segments steps-seg">${[['all', `All ${steps}`], ['ends', 'Ends']].map(([k, v]) => `<button data-steps="${k}" aria-pressed="${m.mode === 'toggle' && (m.steps === 'ends') === (k === 'ends')}">${v}</button>`).join('')}</span></span><small class="hint">${stepping(m, steps) ? `Each press goes to the next of the ${steps} settings` : m.mode === 'toggle' ? 'Each press flips between the first and last setting' : 'Pick one to step with a button or pad'}</small></div>` : ''}
+        ${isControl && m.mode === 'toggle' ? `<div class="lbl" title="Momentary: the pad sends on, then off when you let go (one press). Latching: it sends on for one press and off for the next (each is a press)">Button<span class="line"><span class="segments latch-seg">${[['momentary', 'Momentary'], ['latching', 'Latching']].map(([k, v]) => `<button data-latch="${k}" aria-pressed="${!!m.latching === (k === 'latching')}">${v}</button>`).join('')}</span></span></div>` : ''}
         ${continuous ? `<div class="lbl">Range<span class="range"><b class="lo">${Math.round(m.min * 127)}</b><span class="rail"><span class="track"><i class="fill"></i><button type="button" class="cap" data-end="lo" role="slider" aria-label="Lowest value" aria-valuemin="0" aria-valuemax="127"></button><button type="button" class="cap" data-end="hi" role="slider" aria-label="Highest value" aria-valuemin="0" aria-valuemax="127"></button></span></span><b class="hi">${Math.round(m.max * 127)}</b></span></div>` : ''}
-        <div class="lbl">Options<span class="line">${continuous ? `<button class="switch inv" aria-pressed="${!!m.invert}"><i></i>Invert</button>` : ''}${r.focus || r.plugin ? '' : `<button class="switch glob" aria-pressed="${r.global}" title="A global mapping works in every session"><i></i>Global</button>`}${mapper.canFeedback(m) ? `<button class="switch fb" aria-pressed="${!!m.feedback}" title="Send LUNA's value back to the controller, so motorized knobs and button lights follow"><i></i>Feedback</button>` : ''}</span></div>
+        <div class="lbl">Options<span class="line">${continuous || relative ? `<button class="switch inv" aria-pressed="${!!m.invert}"><i></i>Invert</button>` : ''}${continuous && !relative && m.mode !== 'toggle' ? `<button class="switch pick" aria-pressed="${!!m.takeover}" title="Pickup: the knob does nothing until it reaches the control's value, so nothing jumps"><i></i>Pickup</button>` : ''}${r.focus || r.plugin ? '' : `<button class="switch glob" aria-pressed="${r.global}" title="A global mapping works in every session"><i></i>Global</button>`}${mapper.canFeedback(m) ? `<button class="switch fb" aria-pressed="${!!m.feedback}" title="Send LUNA's value back to the controller, so motorized knobs and button lights follow"><i></i>Feedback</button>` : ''}</span></div>
         <div class="lbl" title="The MIDI input this mapping listens to, and where its feedback goes">Device<span class="line"><select class="dev">${[...new Set([m.source.device, ...midiIn.inputs].filter(Boolean))].map((n) => `<option value="${esc(n)}"${m.source.device === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value=""${m.source.device === null ? ' selected' : ''}>Any input</option></select></span></div>
       </div>`;
     const q = (s) => li.querySelector(s);
+    // The mapping as it is now. Handlers read it rather than `m`, the object the row was built
+    // from: the row isn't rebuilt for every change, and the mapping can be read again (the other
+    // MIDI Learn page saved it), so a toggle always flips the current value.
+    const live = () => mapper.find(m.id) ?? m;
     q('.x').onclick = () => {
       openRows.delete(m.id);
       mapper.remove(m.id);
@@ -973,15 +1115,20 @@ function buildList(state, list, total) {
       btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
       mapper.update(m.id, patch());
     };
-    li.querySelectorAll('.mode-seg button').forEach((b) => (b.onclick = () => mapper.update(m.id, { mode: b.dataset.mode })));
-    if (q('.inv')) q('.inv').onclick = () => flip(q('.inv'), () => ({ invert: !m.invert }));
-    if (q('.fb'))
-      q('.fb').onclick = () => {
-        flip(q('.fb'), () => ({ feedback: !m.feedback }));
-        report(`feedback ${m.feedback ? 'on' : 'off'} for ${r.source} → ${r.target} (${m.scope}${m.scope === 'focus' ? `, focus on ${mapper.focusTrack()?.name.value ?? 'no track'}` : ''})`);
+    li.querySelectorAll('.mode-seg button').forEach((b) => (b.onclick = () => mapper.update(m.id, b.dataset.mode === 'relative' ? endlessPatch(live()) : { mode: b.dataset.mode })));
+    li.querySelectorAll('.speed-seg button').forEach((b) => (b.onclick = () => mapper.update(m.id, { step: AddOnLogic.RELATIVE_SPEEDS[b.dataset.speed] })));
+    li.querySelectorAll('.latch-seg button').forEach((b) => (b.onclick = () => mapper.update(m.id, { latching: b.dataset.latch === 'latching' || undefined })));
+    li.querySelectorAll('.steps-seg button').forEach((b) => (b.onclick = () => mapper.update(m.id, { mode: 'toggle', steps: b.dataset.steps === 'ends' ? 'ends' : undefined })));
+    if (q('.enc')) q('.enc').onchange = (e) => mapper.update(m.id, { encoding: e.target.value });
+    if (q('.inv')) q('.inv').onclick = () => flip(q('.inv'), () => ({ invert: !live().invert }));
+    if (q('.pick')) q('.pick').onclick = () => flip(q('.pick'), () => ({ takeover: !live().takeover }));
+    if (q('.switch.fb'))
+      q('.switch.fb').onclick = () => {
+        flip(q('.switch.fb'), () => ({ feedback: !live().feedback }));
+        report(`feedback ${live().feedback ? 'on' : 'off'} for ${r.source} → ${r.target} (${live().scope}${live().scope === 'focus' ? `, focus on ${mapper.focusTrack()?.name.value ?? 'no track'}` : ''})`);
       };
     if (q('.glob')) q('.glob').onclick = () => {
-      const global = m.scope !== 'global';
+      const global = live().scope !== 'global';
       flip(q('.glob'), () => ({ scope: global ? 'global' : 'session' }));
       toast(global ? `${r.source} now works in every session` : `${r.source} now belongs to this session only`);
     };
@@ -989,9 +1136,10 @@ function buildList(state, list, total) {
     const retype = () => {
       const type = q('.s-type').value;
       q('.s-num').disabled = type === 'pitch';
-      const src = AddOnLogic.manualSource({ type, number: q('.s-num').value, channel: q('.s-ch').value, device: m.source.device });
+      const now = live().source;
+      const src = AddOnLogic.manualSource({ type, number: q('.s-num').value, channel: q('.s-ch').value, device: now.device });
       q('.s-num').classList.toggle('bad', !src);
-      if (src && AddOnLogic.sourceKey(src) !== AddOnLogic.sourceKey(m.source)) mapper.update(m.id, { source: src });
+      if (src && AddOnLogic.sourceKey(src) !== AddOnLogic.sourceKey(now)) mapper.update(m.id, { source: src });
     };
     q('.s-type').onchange = q('.s-ch').onchange = retype;
     q('.s-num').onchange = retype;
@@ -1200,7 +1348,8 @@ function closeTemplates() {
 }
 function paintTemplates() {
   if (!templatesEl || !mapper) return;
-  const list = mapper.templates();
+  // The user's templates, then the ones that come with MIDI Learn (a controller's starting layout).
+  const list = [...mapper.templates(), ...mapper.builtinTemplates()];
   const n = mapper.sessionMappings.length;
   // Everything a template would hold, across every section.
   const total = n + mapper.globalMappings.length + mapper.focusMappings.length + (mapper.mighty ? 1 : 0) + mapper.pluginMappings.length;
@@ -1217,7 +1366,7 @@ function paintTemplates() {
   templatesEl.innerHTML = `
     <div><h4>Templates</h4><p class="note">A template saves your whole controller layout, every section: this session's mappings, global mappings, Channel Focus, Click &amp; Turn and plugin maps. Load merges it in; Replace clears those sections first.</p></div>
     <div class="save"><input placeholder="Template name" maxlength="60" aria-label="Template name"><button class="pill solid" ${total ? '' : 'disabled'}>Save</button></div>
-    ${list.length ? `<ul>${list.map((t, i) => `<li><b>${esc(t.name)}<small>${esc(summary(t))}</small></b><button class="pill" data-apply="${i}">Load</button><button class="pill" data-replace="${i}" title="Clear the sections this template holds, then load it">Replace</button><button class="x" data-del="${i}" aria-label="Delete template">${X}</button></li>`).join('')}</ul>` : '<p class="note">No templates yet.</p>'}
+    ${list.length ? `<ul>${list.map((t, i) => `<li${t.builtin ? ' class="builtin"' : ''}><b>${esc(t.name)}<small>${t.builtin ? '<span class="tag">Built-in</span> ' : ''}${esc(summary(t))}</small></b><button class="pill" data-apply="${i}">Load</button><button class="pill" data-replace="${i}" title="Clear the sections this template holds, then load it">Replace</button>${t.builtin ? '<span class="x-gap"></span>' : `<button class="x" data-del="${i}" aria-label="Delete template">${X}</button>`}</li>`).join('')}</ul>` : '<p class="note">No templates yet.</p>'}
     <div class="foot"><button class="pill" id="t-export">Export…</button><button class="pill" id="t-import">Import…</button><button class="pill danger" id="t-clear" ${n ? '' : 'disabled'}>Clear session</button></div>`;
   const input = templatesEl.querySelector('input');
   const save = () => {
@@ -1232,7 +1381,9 @@ function paintTemplates() {
     (b) =>
       (b.onclick = () => {
         const t = list[Number(b.dataset.apply ?? b.dataset.replace)];
-        const count = mapper.applyTemplate(t.name, { replace: b.dataset.replace !== undefined });
+        // A controller's built-in layout goes on that controller as it is connected now.
+        const device = t.builtin ? midiIn.inputs.find((name) => AddOnLogic.profileFor(name)?.name === t.name) : undefined;
+        const count = mapper.applyTemplate(t.name, { replace: b.dataset.replace !== undefined, device });
         const missing = mapper.rows().filter((r) => r.missing).length;
         toast(`Loaded ${count} from ${t.name}${missing ? `; ${missing} not in this session` : ''}`);
         closeTemplates();
@@ -1580,6 +1731,13 @@ async function bindReady(s, gen) {
   const sessionStore = new AddOnLogic.SessionSettings(s, { onError: (e) => report(`session settings: ${e.code ?? ''} ${e.message}`) });
   await sessionStore.load();
   if (stale()) return;
+  for (const name of ['set', 'remove']) {
+    const fn = sessionStore[name].bind(sessionStore);
+    sessionStore[name] = (key, value) => {
+      fn(key, value);
+      tell({ store: 'session', session: s.uid, key, value: name === 'remove' ? undefined : value });
+    };
+  }
   const m = new AddOnLogic.Mapper(s, {
     storage: store,
     sessionStore,
@@ -1587,6 +1745,13 @@ async function bindReady(s, gen) {
     send: sendMidi,
     subscribe: (p, fn) => luna.raw.subscribe(p, fn, { recursive: true }),
   });
+  for (const name of ['setFocusLock', 'setPluginLock']) {
+    const fn = m[name].bind(m);
+    m[name] = (v) => {
+      fn(v);
+      tell({ store: 'locks', session: s.uid, focusLock: m.focusLock, pluginLock: m.pluginLock });
+    };
+  }
   // Learning and MIDI work as soon as the mappings are read; the scan fills the list after.
   m.loadStored();
   m.onLearnNote = (text) => report(text);
@@ -1651,6 +1816,29 @@ function demoEngine() {
   return engine;
 }
 
+/**
+ * Read this machine's settings from LUNA's preferences, before any session binds, so the
+ * Mapper starts from them. After an update of the Add On localStorage is empty and this puts
+ * everything back; the first time, it copies localStorage into LUNA. What it changed that the
+ * page already shows (look, colour, layout) is applied again.
+ */
+async function loadSharedSettings() {
+  if (DEMO || !luna.preferences?.context) return;
+  store.context = luna.preferences.context(SETTINGS_CONTEXT);
+  const changed = await store.load();
+  report(store.loaded ? `settings in LUNA: ${changed.length ? `restored ${changed.join(', ')}` : 'up to date'}` : 'settings: this LUNA has no preferences, using this page only');
+  if (changed.includes(PREFS)) {
+    Object.assign(prefs, store.get(PREFS));
+    renderDevices();
+    paintFolds();
+    paintWindowTip();
+  }
+  if (changed.includes('midilearn.skin')) LunaSkin.init({ key: 'midilearn.skin', get: (k) => store.get(k), set: (k, v) => store.set(k, v) });
+  if (changed.includes('midilearn.color') || changed.includes('midilearn.skin')) setColor(store.get('midilearn.color') ?? DEFAULT_COLOR, false);
+}
+/** The preferences context: the Add On's id, which no one else uses. */
+const SETTINGS_CONTEXT = 'com.uaudio.midi-learn';
+
 async function connect() {
   const demo = new URLSearchParams(location.search).has('demo') ? demoEngine() : undefined;
   globalThis.midiLearn.demo = demo;
@@ -1668,6 +1856,7 @@ async function connect() {
     }
   }
   Luna.bindShortcuts(luna);
+  await loadSharedSettings();
   startMidi();
   paintLink();
   luna.status.onChange(paintLink);
@@ -1735,6 +1924,60 @@ function healthCheck() {
   if (problems.length) report(`health: ${problems.join('; ')} | ${JSON.stringify(snap)}`);
 }
 setInterval(healthCheck, 30000);
+
+// The side panel stops for good when another browser Add On takes it, and only comes back with a
+// session that was showing it. A window survives both, so say so, once, in the panel.
+function paintWindowTip() {
+  $('window-tip').hidden = Luna.addOnTarget?.() !== 'browser' || !!prefs.windowTipSeen;
+}
+$('window-tip-x').addEventListener('click', () => {
+  prefs.windowTipSeen = true;
+  savePrefs();
+  paintWindowTip();
+});
+paintWindowTip();
+
+/** Another MIDI Learn page saved something: take it, and show it. */
+function adoptFromOtherPage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  adopting = true;
+  try {
+    if (msg.store === 'shared') {
+      store.adopt(msg.key, msg.value);
+      if (msg.key === PREFS) {
+        for (const k of Object.keys(prefs)) delete prefs[k];
+        Object.assign(prefs, { device: '', filter: 'all', fold: {} }, msg.value ?? {});
+        renderDevices();
+        paintFolds();
+        paintWindowTip();
+      } else if (msg.key === 'midilearn.skin') {
+        LunaSkin.init({ key: 'midilearn.skin', get: (k) => store.get(k), set: (k, v) => store.set(k, v) });
+        setColor(store.get('midilearn.color') ?? DEFAULT_COLOR, false);
+      } else if (msg.key === 'midilearn.color') {
+        setColor(msg.value ?? DEFAULT_COLOR, false);
+      } else {
+        mapper?.loadStored(); // globals, Channel Focus, plugin maps, Click & Turn, templates
+      }
+    } else if (mapper && msg.session === mapper.session.uid) {
+      if (msg.store === 'session' && mapper.sessionStore) {
+        mapper.sessionStore.adopt(msg.key, msg.value);
+        mapper.loadStored();
+      } else if (msg.store === 'locks') {
+        if (mapper.focusLock !== msg.focusLock) mapper.setFocusLock(msg.focusLock);
+        if (mapper.pluginLock !== msg.pluginLock) mapper.setPluginLock(msg.pluginLock);
+      }
+    }
+    // The mappings were read again as new objects: rebuild the rows, whose buttons hold the old ones.
+    resetLists();
+    paintSessionSwitches();
+    schedule();
+  } catch (e) {
+    report(`sync: ${e.message}`);
+  } finally {
+    adopting = false;
+  }
+}
+if (sync) sync.onmessage = (e) => adoptFromOtherPage(e.data);
 
 renderDevices();
 connect();

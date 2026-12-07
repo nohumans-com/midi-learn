@@ -23,7 +23,13 @@ transport commands. No scripts, no setup files.
 - **Motorized controllers stay in sync.** With "Feedback" on, knobs and button lights follow LUNA
   through automation, mouse moves and session recall, without fighting your hand.
 - **Knobs and buttons work your way.** Set a range or invert a knob; make a button fire on press or
-  toggle like a latch.
+  toggle like a latch, or step through every setting of a multi-way switch.
+- **Endless encoders and pickup.** Endless knobs move a control step by step from wherever it is;
+  Pickup keeps an ordinary knob from jumping a control until it reaches its value.
+- **Always on.** Mappings keep working with the panel closed, or with MIDI Learn in its own
+  window.
+- **Classic FaderPort, ready to go.** Every button, its lights and its motor fader, with a
+  built-in layout.
 - **Your layout goes everywhere.** Global mappings work in every session, and Templates save your
   whole controller setup to load into any session or move to another computer.
 

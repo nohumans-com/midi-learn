@@ -186,6 +186,11 @@ class SessionSettings {
     this.run();
   }
 
+  /** Take a value another MIDI Learn page just saved (it writes it to LUNA; this page doesn't). */
+  adopt(key, value) {
+    this.cache.set(key, value);
+  }
+
   /** Resolves when every write so far has been answered by LUNA. */
   flush() {
     return this.running ?? Promise.resolve();
@@ -255,10 +260,118 @@ const LEARN_SETTLE_MS = 600;
  */
 const TAKEOVER_NEAR = 0.02;
 const TAKEOVER_DRIFT = 0.05;
-/** How a relative (endless) encoder writes a turn: the CC value for a step up or down. */
-const RELATIVE_ENCODINGS = ['twos', 'signmag', 'offset'];
+/**
+ * How a relative (endless) encoder writes a turn: the CC value for a step up or down. 'pitch' is
+ * an encoder that sends pitch bend (the classic FaderPort's pan knob): below the centre is up,
+ * above it down, one click per message.
+ */
+const RELATIVE_ENCODINGS = ['twos', 'signmag', 'offset', 'pitch'];
 /** The default size of one encoder click, as a fraction of the control's travel. */
 const RELATIVE_STEP = 0.01;
+/** Encoder speeds the edit panel offers: the size of one click. */
+const RELATIVE_SPEEDS = { fine: 0.0025, normal: RELATIVE_STEP, fast: 0.04 };
+
+/**
+ * Controllers that need more than learning: a message that puts them in the right mode, names
+ * for their buttons, LED numbers that differ from the button's own, a motor fader that wants
+ * 14-bit feedback, and a touch-sensitive fader whose touch holds feedback back.
+ *
+ * The classic PreSonus FaderPort (2007), in native mode: buttons are poly pressure (0xA0, value 1
+ * down, 0 up) on one number each, their LEDs poly pressure on another number; the fader a 14-bit
+ * CC 0/32 pair with a motor; the pan knob pitch bend, one message per click. `0x91 0x00 0x64`
+ * puts it in native mode. Numbers follow Ardour's FaderPort surface; confirm with a MIDI monitor.
+ * The FaderPort 2, 8 and 16 (2018 on) speak another protocol and are not this profile.
+ */
+const DEVICE_PROFILES = [
+  {
+    id: 'faderport',
+    name: 'FaderPort (classic)',
+    short: 'FP', // its sources' labels: "FP · Play", short enough for a mapping row
+    match: (name) => /faderport/i.test(name ?? '') && !/faderport\s*(2|8|16)\b|\bfp\s*\d/i.test(name ?? ''),
+    init: [[0x91, 0x00, 0x64]],
+    ledOn: 1,
+    // poly pressure number -> { name, led }
+    buttons: {
+      0: { name: 'User', led: 7 },
+      1: { name: 'Punch', led: 6 },
+      2: { name: 'Shift', led: 5 },
+      3: { name: 'Rewind', led: 4 },
+      4: { name: 'Fast Fwd', led: 3 },
+      5: { name: 'Stop', led: 2 },
+      6: { name: 'Play', led: 1 },
+      7: { name: 'Record', led: 0 },
+      8: { name: 'Touch', led: 15 },
+      9: { name: 'Write', led: 14 },
+      10: { name: 'Read', led: 13 },
+      11: { name: 'Mix', led: 12 },
+      12: { name: 'Proj', led: 11 },
+      13: { name: 'Trns', led: 10 },
+      14: { name: 'Undo', led: 9 },
+      15: { name: 'Loop', led: 8 },
+      16: { name: 'Rec Arm', led: 23 },
+      17: { name: 'Solo', led: 22 },
+      18: { name: 'Mute', led: 21 },
+      19: { name: 'Left', led: 20 },
+      20: { name: 'Bank', led: 19 },
+      21: { name: 'Right', led: 18 },
+      22: { name: 'Output', led: 17 },
+      23: { name: 'Off', led: 16 },
+    },
+    fader: { type: 'cc14', number: 0 },
+    touch: { type: 'polyat', number: 127 },
+    pan: { type: 'pitch', number: 0, encoding: 'pitch' },
+  },
+];
+
+/**
+ * Templates that come with MIDI Learn, one per profiled controller: they load like a saved one
+ * (Templates > Load), can't be deleted or overwritten, and aren't exported. Built on demand, so
+ * each load gets fresh objects.
+ *
+ * FaderPort (classic): the fader and Mute, Solo, Read, Write, Touch and Off follow the selected
+ * track (Channel Focus, with lights and the motor); the pan knob is Click & Turn, so it drives
+ * whatever was clicked last, a plugin knob included; the transport and track buttons are global
+ * commands. Shift, Punch, User, Mix, Proj, Trns, Bank, Output and Fast Fwd are left to learn.
+ */
+function BUILTIN_TEMPLATES() {
+  const fp = DEVICE_PROFILES.find((p) => p.id === 'faderport');
+  const btn = (name) => Number(Object.keys(fp.buttons).find((k) => fp.buttons[k].name === name));
+  const src = (type, number) => ({ device: 'FaderPort', type, channel: null, number });
+  let n = 0;
+  const map = (source, target, extra) => ({ id: `fp${n++}`, source, target, mode: 'trigger', min: 0, max: 1, invert: false, ...extra });
+  const strip = (rest, name, label) => ({ kind: 'focus', rest, area: 'Strip', name, label });
+  const command = (button, id) => map(src('polyat', btn(button)), { kind: 'command', command: id, label: COMMANDS.find((c) => c.id === id).label });
+  const auto = (button, action) => map(src('polyat', btn(button)), { kind: 'automation', focus: true, action, label: `Automation ${AUTOMATION_LABELS[action]}` }, { feedback: true, scope: 'focus' });
+  return [
+    {
+      name: fp.name,
+      builtin: true,
+      saved: 0,
+      mappings: [],
+      plugins: [],
+      globals: [
+        command('Play', 'play'),
+        command('Stop', 'stop'),
+        command('Record', 'toggleRecord'),
+        command('Rewind', 'returnToZero'),
+        command('Loop', 'toggleLoop'),
+        command('Undo', 'undo'),
+        command('Left', 'selectPreviousTrack'),
+        command('Right', 'selectNextTrack'),
+      ].map((m) => ({ ...m, scope: 'global' })),
+      focus: [
+        map(src(fp.fader.type, fp.fader.number), strip('outputs/main/controls/gain', 'gain', 'Fader'), { mode: 'absolute', feedback: true, scope: 'focus' }),
+        map(src('polyat', btn('Mute')), strip('outputs/main/controls/mute', 'mute', 'Mute'), { mode: 'toggle', feedback: true, scope: 'focus' }),
+        map(src('polyat', btn('Solo')), strip('controls/solo', 'solo', 'Solo'), { mode: 'toggle', feedback: true, scope: 'focus' }),
+        auto('Read', 'read'),
+        auto('Write', 'write'),
+        auto('Touch', 'touch'),
+        auto('Off', 'off'),
+      ],
+      mighty: map(src(fp.pan.type, fp.pan.number), { kind: 'mighty', label: 'Click & Turn' }, { mode: 'relative', encoding: fp.pan.encoding, step: RELATIVE_STEP, scope: 'mighty' }),
+    },
+  ];
+}
 
 /** LUNA's automation modes, in its own order (fact 31: the command takes the index). */
 const AUTOMATION_MODES = ['off', 'read', 'write', 'touch', 'latch'];
@@ -413,7 +526,8 @@ const AddOnLogic = {
 
   /**
    * One MIDI message as plain data, or null for anything a mapping cannot use (clock, sysex,
-   * aftertouch). A note-on with velocity 0 is a note-off, as the MIDI spec says.
+   * channel pressure). A note-on with velocity 0 is a note-off, as the MIDI spec says. Poly
+   * pressure is kept: some controllers (the classic FaderPort) send their buttons as it.
    */
   parseMidi(bytes) {
     const [status = 0, d1 = 0, d2 = 0] = bytes;
@@ -422,6 +536,7 @@ const AddOnLogic = {
     if (kind === 0xb0) return { type: 'cc', channel, number: d1, value: d2 / 127, raw: d2 };
     if (kind === 0x90 && d2 > 0) return { type: 'note', channel, number: d1, value: d2 / 127, raw: d2, on: true };
     if (kind === 0x80 || kind === 0x90) return { type: 'note', channel, number: d1, value: 0, raw: 0, on: false };
+    if (kind === 0xa0) return { type: 'polyat', channel, number: d1, value: d2 / 127, raw: d2, on: d2 > 0 };
     if (kind === 0xe0) {
       const v = (d2 << 7) | d1;
       return { type: 'pitch', channel, number: 0, value: v / 16383, raw: v };
@@ -436,8 +551,11 @@ const AddOnLogic = {
    * How far an endless encoder turned: a signed number of clicks (0 for none) from the CC value.
    * twos: 1..63 up, 127..65 down (127 = -1). signmag: 1..63 up, 65..127 down (65 = -1).
    * offset: 65..127 up (65 = +1), 63..0 down (63 = -1); 64 is no movement.
+   * pitch: a pitch bend value (0..16383) read as 14-bit two's complement, one click up or down,
+   * whichever data byte carries it; 0 and the centre (8192) are no movement.
    */
   relativeDelta(encoding, raw) {
+    if (encoding === 'pitch') return raw === 0 || raw === 8192 ? 0 : raw < 8192 ? 1 : -1;
     if (encoding === 'offset') return raw - 64;
     if (raw === 0 || raw === 64) return 0;
     if (encoding === 'signmag') return raw < 64 ? raw : -(raw - 64);
@@ -453,6 +571,69 @@ const AddOnLogic = {
     if (raw === 65) return 'signmag';
     if (raw === 63) return 'offset';
     return undefined;
+  },
+
+  RELATIVE_SPEEDS,
+  DEVICE_PROFILES,
+
+  /** The profile for a device name (see DEVICE_PROFILES), or undefined. */
+  profileFor(device) {
+    return device ? DEVICE_PROFILES.find((p) => p.match(device)) : undefined;
+  },
+
+  /** Message types that are buttons: on or off, with no motor to echo what is sent back. */
+  isButtonType(type) {
+    return type === 'note' || type === 'polyat';
+  },
+
+  /**
+   * How far a message presses a button, 0..1. A note or poly pressure is down while it is on,
+   * however softly it was hit; anything else is its value.
+   */
+  buttonLevel(msg) {
+    return msg.type === 'note' || msg.type === 'polyat' ? (msg.on ? 1 : 0) : msg.value;
+  },
+
+  /**
+   * The MIDI messages that show `raw` on a controller: a CC; a note on or off; poly pressure (a
+   * profiled device's LED number and on value); a 14-bit pair, MSB then LSB (`raw` 0..16383).
+   */
+  feedbackBytes(source, ch, raw, profile) {
+    const n = source.number;
+    if (source.type === 'cc') return [[0xb0 | ch, n, raw]];
+    if (source.type === 'note') return [raw >= 64 ? [0x90 | ch, n, 127] : [0x80 | ch, n, 0]];
+    if (source.type === 'polyat') {
+      const led = profile?.buttons?.[n]?.led ?? n;
+      return [[0xa0 | ch, led, raw >= 64 ? profile?.ledOn ?? 127 : 0]];
+    }
+    if (source.type === 'cc14') return [[0xb0 | ch, n, raw >> 7], [0xb0 | ch, n + 32, raw & 127]];
+    return [];
+  },
+
+  /** How many steps a control has when it is stepped with more than two (a 3-way switch), else 0. */
+  stepsOf(control) {
+    const n = control?.numSteps?.value;
+    return control?.discrete?.value === true && Number.isInteger(n) && n > 2 ? n : 0;
+  },
+
+  /**
+   * Toggle on a stepped control: the normalized value of the next step, wrapping, among the steps
+   * inside the mapping's range (Invert goes the other way); undefined when the control isn't
+   * stepped or the mapping asks for its two ends (`steps: 'ends'`).
+   */
+  nextStep(m, control, from = control.normalized.value) {
+    const n = AddOnLogic.stepsOf(control);
+    if (!n || m.steps === 'ends') return undefined;
+    const lo = Math.min(m.min ?? 0, m.max ?? 1);
+    const hi = Math.max(m.min ?? 0, m.max ?? 1);
+    const eps = 1e-6;
+    const steps = Array.from({ length: n }, (_, i) => i / (n - 1)).filter((v) => v >= lo - eps && v <= hi + eps);
+    if (steps.length < 2) return undefined;
+    const cur = Math.round((from ?? 0) * (n - 1)) / (n - 1);
+    let at = steps.findIndex((v) => Math.abs(v - cur) < eps);
+    const dir = m.invert ? -1 : 1;
+    if (at < 0) at = dir > 0 ? -1 : steps.length; // outside the range: start at its near end
+    return steps[(at + dir + steps.length) % steps.length];
   },
 
   /** "C3" for note 60, the octave numbering LUNA and most controllers use. */
@@ -474,7 +655,7 @@ const AddOnLogic = {
    * // { device: null, type: 'cc', channel: null, number: 100 }
    */
   manualSource({ type, number, channel, device = null }) {
-    if (!['cc', 'note', 'pitch', 'program', 'cc14', 'nrpn'].includes(type)) return undefined;
+    if (!['cc', 'note', 'pitch', 'program', 'cc14', 'nrpn', 'polyat'].includes(type)) return undefined;
     let n = 0;
     if (type === 'nrpn') {
       // NRPN parameter 0..16383, or "msb/lsb" as 7-bit halves ("1/2")
@@ -487,7 +668,7 @@ const AddOnLogic = {
     } else if (type !== 'pitch') {
       const text = String(number ?? '').trim();
       const note = /^([A-Ga-g])(#|b)?(-?\d)$/.exec(text);
-      if (note && type === 'note') {
+      if (note && (type === 'note' || type === 'polyat')) {
         const base = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[note[1].toLowerCase()];
         n = base + (note[2] === '#' ? 1 : note[2] === 'b' ? -1 : 0) + (Number(note[3]) + 2) * 12;
       } else if (/^\d+$/.test(text)) n = Number(text);
@@ -501,15 +682,29 @@ const AddOnLogic = {
     return { device, type, channel: ch, number: n };
   },
 
-  /** Short label for a source: "CC 74", "Note C3", "Pitch bend". */
+  /** Short label for a source: "CC 74", "Note C3", "Pitch bend"; a profiled device's own names. */
   sourceLabel(src) {
+    const named = AddOnLogic.profileLabel(src);
+    if (named) return named;
     if (src.type === 'cc') return `CC ${src.number}`;
     if (src.type === 'note') return `Note ${AddOnLogic.noteName(src.number)}`;
     if (src.type === 'pitch') return 'Pitch bend';
     if (src.type === 'cc14') return `CC ${src.number}+${src.number + 32} (14-bit)`;
     if (src.type === 'nrpn') return `NRPN ${src.number >> 7}/${src.number & 127}`;
     if (src.type === 'program') return `Program ${src.number + 1}`;
+    if (src.type === 'polyat') return `Pressure ${src.number}`;
     return src.type;
+  },
+
+  /** "FP · Play": a profiled device's name for one of its sources, or undefined. */
+  profileLabel(src) {
+    const p = AddOnLogic.profileFor(src.device);
+    if (!p) return undefined;
+    const short = p.short ?? p.name;
+    if (src.type === 'polyat' && p.buttons?.[src.number]) return `${short} · ${p.buttons[src.number].name}`;
+    if (p.fader && src.type === p.fader.type && src.number === p.fader.number) return `${short} · Fader`;
+    if (p.pan && src.type === p.pan.type) return `${short} · Pan`;
+    return undefined;
   },
 
   /** LUNA's control ids made readable: `gain` is the Fader, `pre_fader` is Pre-fader. */
@@ -719,7 +914,7 @@ const AddOnLogic = {
     if (target.kind === 'command') return 'trigger';
     if (target.kind === 'automation') return target.action === 'knob' ? 'absolute' : 'trigger';
     if (entry?.switch) return 'toggle';
-    return source.type === 'note' ? 'toggle' : 'absolute';
+    return source.type === 'note' || source.type === 'polyat' ? 'toggle' : 'absolute';
   },
 
   /** Scale 0..1 into a mapping's range, honouring invert. */
@@ -760,6 +955,7 @@ class Mapper {
       heard: new Map(), // mapping id -> { raw, at } last value the controller sent
       seen: new Map(), // device-less source key -> { device, channel } where it was last heard
       timers: new Map(), // mapping id -> pending send after the hold
+      touched: new Set(), // device-wide source keys of profiled faders the hand is on
     };
     this.subscribe = subscribe;
     this.pluginName = pluginName;
@@ -785,6 +981,7 @@ class Mapper {
     this.mightyHold = false; // true: stay on the current control, ignore touches
     this.activity = new Map(); // mapping id -> when it last moved
     this.lastSource = undefined; // the last message seen, for the UI
+    this.lastRaw = new Map(); // source key -> the last raw value it sent, to guess an encoder's encoding
     this.edges = new Map(); // source key -> last value, for rising edges
     this.writers = new Map(); // control path -> { busy, next, timer }
     this.selfTouched = new Map(); // control path -> when we last wrote it
@@ -1331,6 +1528,8 @@ class Mapper {
   handle(msg, device) {
     const source = { device: device ?? null, type: msg.type, channel: msg.channel, number: msg.number };
     this.lastSource = { ...source, value: msg.value, raw: msg.raw, at: this.now() };
+    if (this.lastRaw.size > 512) this.lastRaw.clear();
+    this.lastRaw.set(AddOnLogic.sourceKey({ ...source, device: null }), msg.raw);
     if (this.learning) {
       // A learn for a 14-bit pair or an NRPN hears only that; any other learn leaves them be.
       const hires = msg.type === 'cc14' || msg.type === 'nrpn';
@@ -1348,13 +1547,14 @@ class Mapper {
         }
         this.justLearned.delete(key);
       }
-      // A motorized knob's echo of a value we just sent back isn't the user turning it.
-      const echo = this.all().some((m) => {
+      // A motorized knob's echo of a value we just sent back isn't the user turning it. A button
+      // (a note, poly pressure) has no motor: a light we set doesn't press it.
+      const echo = !AddOnLogic.isButtonType(msg.type) && this.all().some((m) => {
         const sent = this.fb.sent.get(m.id);
         return sent && this.matches(m.source, source) && now - sent.at < LEARN_ECHO_MS && Math.abs(sent.raw - msg.raw) <= 2;
       });
       // A note-off or a button's release should not stand in for the press the user made.
-      if (!echo && !(msg.type === 'note' && !msg.on)) {
+      if (!echo && !((msg.type === 'note' || msg.type === 'polyat') && !msg.on)) {
         this.pending.source = source;
         this.pending.raw = msg.raw;
         this.complete();
@@ -1364,16 +1564,17 @@ class Mapper {
     }
     const key = AddOnLogic.sourceKey(source);
     const prev = this.edges.get(key) ?? 0;
-    this.edges.set(key, msg.value);
+    this.edges.set(key, AddOnLogic.buttonLevel(msg));
+    this.touchedFader(msg, source);
     this.fb.seen.set(AddOnLogic.sourceKey({ ...source, device: null, channel: null }), { device: source.device, channel: source.channel });
     // The focused plugin's map is a layer on top: where it uses a source, it alone gets it.
     const layer = this.activePluginMappings().filter((m) => this.matches(m.source, source));
     const targets = layer.length ? layer : this.all().filter((m) => m.scope !== 'plugin' && this.matches(m.source, source));
     for (const m of targets) {
       if (m.feedback) {
-        // The motor's echo of a value we just sent is not the user's hand.
+        // The motor's echo of a value we just sent is not the user's hand (a button has no motor).
         const sent = this.fb.sent.get(m.id);
-        if (sent && this.now() - sent.at < FEEDBACK_ECHO_MS && Math.abs(sent.raw - msg.raw) <= 1) continue;
+        if (sent && !AddOnLogic.isButtonType(msg.type) && this.now() - sent.at < FEEDBACK_ECHO_MS && Math.abs(sent.raw - msg.raw) <= 1) continue;
         this.fb.heard.set(m.id, { raw: msg.raw, at: this.now() });
       }
       this.activity.set(m.id, this.now());
@@ -1382,6 +1583,33 @@ class Mapper {
       p.finally(() => this.inflight.delete(p));
     }
     this.emit();
+  }
+
+  /**
+   * A profiled controller's fader touch (the classic FaderPort's): while the hand is on the
+   * fader, its feedback waits, and when it lets go LUNA's value goes back to the motor.
+   */
+  touchedFader(msg, source) {
+    const p = AddOnLogic.profileFor(source.device);
+    if (!p?.touch || msg.type !== p.touch.type || msg.number !== p.touch.number) return;
+    const key = AddOnLogic.sourceKey({ ...source, type: p.fader.type, number: p.fader.number, channel: null });
+    if (msg.on) {
+      this.fb.touched.add(key);
+      return;
+    }
+    this.fb.touched.delete(key);
+    for (const m of this.all()) {
+      if (m.source.type === p.fader.type && m.source.number === p.fader.number && this.matches(m.source, { ...source, type: p.fader.type, number: p.fader.number })) {
+        this.fb.sent.delete(m.id);
+        this.feedback(m.id);
+      }
+    }
+  }
+
+  /** Whether a profiled fader is being touched (see touchedFader). */
+  faderHeld(m, device) {
+    if (!this.fb.touched.size) return false;
+    return this.fb.touched.has(AddOnLogic.sourceKey({ ...m.source, device, channel: null }));
   }
 
   matches(a, b) {
@@ -1429,7 +1657,7 @@ class Mapper {
       // A plugin map is a layer over the others: the same knob can mean different parameters for
       // different plugins, so only this plugin's map gives up the source.
       mapping.mode = entry?.switch ? 'toggle' : 'absolute';
-      if (source.type === 'cc' || source.type === 'note') mapping.feedback = true;
+      if (['cc', 'note', 'polyat'].includes(source.type)) mapping.feedback = true;
       this.learnOptionsInto(mapping);
       const key = AddOnLogic.sourceKey(source);
       this.pluginMappings = this.pluginMappings.filter((m) => !(m.target.pluginId === target.pluginId && (AddOnLogic.sourceKey(m.source) === key || m.target.param === target.param)));
@@ -1451,7 +1679,7 @@ class Mapper {
       mapping.feedback = true; // motorized knobs follow each new target
     }
     // Channel Focus is a dedicated channel controller: its knobs should follow the focused track.
-    if (focus && (source.type === 'cc' || source.type === 'note')) mapping.feedback = true;
+    if (focus && ['cc', 'note', 'polyat'].includes(source.type)) mapping.feedback = true;
     this.learnOptionsInto(mapping);
     // One source drives one target, across regular and Channel Focus mappings: learning a source
     // again moves it.
@@ -1477,6 +1705,16 @@ class Mapper {
     }
     this.save();
     if (focus) void this.ensure(this.pathFor(target)).catch(() => {});
+  }
+
+  /**
+   * The encoding an endless encoder on `source` most likely uses: pitch bend's own, or a guess
+   * from the last value it sent (see AddOnLogic.guessEncoding), else two's complement.
+   */
+  encodingFor(source) {
+    if (source.type === 'pitch') return 'pitch';
+    const raw = this.lastRaw.get(AddOnLogic.sourceKey({ ...source, device: null }));
+    return (raw === undefined ? undefined : AddOnLogic.guessEncoding(raw)) ?? 'twos';
   }
 
   /** Carry the learn options (relative encoder, soft takeover) onto the mapping just made. */
@@ -1694,13 +1932,15 @@ class Mapper {
   // ---- Applying MIDI ---------------------------------------------------------------------
 
   async apply(m, msg, prev) {
-    const rising = msg.value >= 0.5 && prev < 0.5;
+    // A pad is down while its note (or poly pressure) is on, however softly it was hit.
+    const level = AddOnLogic.buttonLevel(msg);
+    const rising = level >= 0.5 && prev < 0.5;
     // A button target (a command, an automation mode) fires on the press in Follow, or on every
     // change in Toggle: a latching button sends 127 on one press and 0 on the next, and each of
     // those is a press. ('trigger', the older name, is Follow.)
     const relative = m.mode === 'relative';
     const delta = relative ? AddOnLogic.relativeDelta(m.encoding ?? 'twos', msg.raw) : 0;
-    const pressed = relative ? delta * (m.invert ? -1 : 1) > 0 : m.mode === 'toggle' ? msg.value !== prev : rising;
+    const pressed = relative ? delta * (m.invert ? -1 : 1) > 0 : m.mode === 'toggle' ? level !== prev : rising;
     if (m.target.kind === 'command') {
       if (!pressed) return;
       const cmd = COMMANDS.find((c) => c.id === m.target.command);
@@ -1717,15 +1957,26 @@ class Mapper {
     if (m.target.kind === 'mighty' || m.target.kind === 'focus') this.focusedPath = entry.path;
     if (relative) return this.applyRelative(m, delta, entry);
     if (m.mode === 'toggle') {
-      if (!rising) return;
-      this.selfTouched.set(entry.path, this.now());
-      if (control.isSwitch) return control.toggle();
+      // A momentary pad sends on, then off on release: the press is the "on". A latching one
+      // (`latching`) sends on for one press and off for the next: each message is a press.
+      if (!(m.latching ? level !== prev : rising)) return;
+      if (control.isSwitch) {
+        this.selfTouched.set(entry.path, this.now());
+        return control.toggle();
+      }
+      // Step from where the last press sent it while that write is still open, not from a value
+      // LUNA may not have answered yet, so quick presses each move one step.
+      const from = this.writers.has(entry.path) && this.relTarget.has(entry.path) ? this.relTarget.get(entry.path) : control.normalized.value;
       const lo = m.min ?? 0;
       const hi = m.max ?? 1;
-      return control.normalized.set((control.normalized.value ?? 0) >= (lo + hi) / 2 ? lo : hi);
+      const next = AddOnLogic.nextStep(m, control, from) ?? ((from ?? 0) >= (lo + hi) / 2 ? lo : hi);
+      // Written as Follow writes: touched, then released, as a plugin expects of a user's change.
+      this.write(entry, next);
+      this.relTarget.set(entry.path, next);
+      return;
     }
     if (control.isSwitch) {
-      const on = AddOnLogic.scale(m, msg.value) >= 0.5;
+      const on = AddOnLogic.scale(m, msg.type === 'note' || msg.type === 'polyat' ? level : msg.value) >= 0.5;
       if (on === control.on) return;
       this.selfTouched.set(entry.path, this.now());
       return control.toggle();
@@ -1863,7 +2114,16 @@ class Mapper {
   canFeedback(m) {
     if (m.target.kind === 'automation' && m.target.action === 'next') return false; // nothing to show
     if (m.mode === 'relative') return false; // an endless encoder has no position to show
-    return ['control', 'focus', 'mighty', 'automation', 'plugin'].includes(m.target.kind) && (m.source.type === 'cc' || m.source.type === 'note');
+    if (!['control', 'focus', 'mighty', 'automation', 'plugin'].includes(m.target.kind)) return false;
+    if (m.source.type === 'cc' || m.source.type === 'note' || m.source.type === 'polyat') return true;
+    // 14-bit feedback only to a motor fader that is known to want it (see DEVICE_PROFILES).
+    return m.source.type === 'cc14' && !!this.profiledFader(m);
+  }
+
+  /** The profile whose motor fader this mapping's source is, if any. */
+  profiledFader(m, device = m.source.device ?? this.fb.seen.get(AddOnLogic.sourceKey({ ...m.source, device: null, channel: null }))?.device) {
+    const p = AddOnLogic.profileFor(device);
+    return p?.fader && p.fader.type === m.source.type && p.fader.number === m.source.number ? p : undefined;
   }
 
   /** Follow the controls of every mapping with feedback on; drop the rest. Cheap when none are. */
@@ -1907,11 +2167,11 @@ class Mapper {
   }
 
   /** The 0..127 a mapping's control is at, through the mapping's range and invert; undefined if unknown. */
-  feedbackValue(m, entry) {
+  feedbackValue(m, entry, full = 127) {
     const c = entry.control;
     if (c.isSwitch || m.mode === 'toggle') {
       const on = c.isSwitch ? c.on : (c.normalized.value ?? 0) >= ((m.min ?? 0) + (m.max ?? 1)) / 2;
-      return (m.invert ? !on : on) ? 127 : 0;
+      return (m.invert ? !on : on) ? full : 0;
     }
     const n = c.normalized.value;
     if (typeof n !== 'number') return undefined;
@@ -1920,7 +2180,7 @@ class Mapper {
     if (hi === lo) return undefined;
     let v = Math.min(1, Math.max(0, (n - lo) / (hi - lo)));
     if (m.invert) v = 1 - v;
-    return Math.round(v * 127);
+    return Math.round(v * full);
   }
 
   /** Send one mapping's value back to its controller, unless the user's hand is on it (see top of file). */
@@ -1937,23 +2197,26 @@ class Mapper {
     const track = automation ? this.trackFor(m.target) : undefined;
     if (!entry && !track) return false;
     const now = this.now();
+    const seen = this.fb.seen.get(AddOnLogic.sourceKey({ ...m.source, device: null, channel: null }));
+    const device = m.source.device ?? seen?.device;
+    const hires = m.source.type === 'cc14';
     if (!force) {
       if (entry && this.writers.has(entry.path)) return this.feedbackLater(id);
       const heard = this.fb.heard.get(id);
       if (heard && now - heard.at < this.feedbackHoldMs) return this.feedbackLater(id);
+      if (hires && this.faderHeld(m, device)) return false; // sent when the hand lets go
     }
-    const raw = automation ? this.automationFeedback(m, track) : this.feedbackValue(m, entry);
-    if (raw === undefined) return false;
+    const full = hires ? 16383 : 127;
+    const raw = automation ? Math.round((this.automationFeedback(m, track) ?? NaN) * (full / 127)) : this.feedbackValue(m, entry, full);
+    if (raw === undefined || Number.isNaN(raw)) return false;
     if (!force) {
       if (this.fb.sent.get(id)?.raw === raw) return false;
       if (this.fb.heard.get(id)?.raw === raw) return false;
     }
-    const seen = this.fb.seen.get(AddOnLogic.sourceKey({ ...m.source, device: null, channel: null }));
-    const device = m.source.device ?? seen?.device;
     if (!device) return false; // "any input" and never heard: no idea where to send it
     const ch = (m.source.channel ?? seen?.channel ?? 1) - 1;
-    const bytes = m.source.type === 'cc' ? [0xb0 | ch, m.source.number, raw] : raw >= 64 ? [0x90 | ch, m.source.number, 127] : [0x80 | ch, m.source.number, 0];
-    if (!this.send(device, bytes)) return false;
+    const messages = AddOnLogic.feedbackBytes(m.source, ch, raw, AddOnLogic.profileFor(device));
+    if (!messages.length || !messages.every((bytes) => this.send(device, bytes))) return false;
     this.fb.sent.set(id, { raw, at: now });
     return true;
   }
@@ -1990,14 +2253,20 @@ class Mapper {
 
   // ---- Templates ---------------------------------------------------------------------------
 
+  /** The templates the user saved or imported. */
   templates() {
     return this.storage.get(KEYS.templates) ?? [];
+  }
+
+  /** The templates that come with MIDI Learn (BUILTIN_TEMPLATES), marked `builtin`. */
+  builtinTemplates() {
+    return BUILTIN_TEMPLATES().filter((t) => !this.templates().some((x) => x.name === t.name));
   }
 
   /** Save the session's mappings under a name, replacing a template of that name. */
   saveTemplate(name) {
     const clean = String(name ?? '').trim();
-    if (!clean) return false;
+    if (!clean || BUILTIN_TEMPLATES().some((t) => t.name === clean)) return false;
     const list = this.templates().filter((t) => t.name !== clean);
     // A template is the whole controller layout: every mode.
     const copy = (list) => list.map((m) => ({ ...m }));
@@ -2020,11 +2289,16 @@ class Mapper {
    * Load a template's mappings into this session. Targets are found again by track, area and
    * control name; ones this session lacks stay listed as missing until such a control appears.
    * `replace` clears the session's mappings first; otherwise a template mapping replaces one on
-   * the same source.
+   * the same source. `device` puts every mapping of a built-in template on that input (the name
+   * of the controller as it is connected now).
    */
-  applyTemplate(name, { replace = false } = {}) {
-    const t = this.templates().find((x) => x.name === name);
+  applyTemplate(name, { replace = false, device } = {}) {
+    let t = this.templates().find((x) => x.name === name) ?? this.builtinTemplates().find((x) => x.name === name);
     if (!t) return 0;
+    if (t.builtin && device) {
+      const on = (list) => list?.map((m) => ({ ...m, source: { ...m.source, device } }));
+      t = { ...t, globals: on(t.globals), focus: on(t.focus), mappings: on(t.mappings), plugins: on(t.plugins), mighty: t.mighty && on([t.mighty])[0] };
+    }
     if (replace) {
       this.sessionMappings = [];
       if (t.globals) this.globalMappings = [];
@@ -2106,6 +2380,187 @@ AddOnLogic.Mapper = Mapper;
 AddOnLogic.SessionSettings = SessionSettings;
 AddOnLogic.BalanceControl = BalanceControl;
 
+/**
+ * Only one MIDI Learn page may act on MIDI at a time. With `targets` the user can move MIDI Learn
+ * between the side panel and a window, and LUNA keeps a closed page loaded, so two pages of this
+ * install could be alive at once: both would apply every message and send every LED twice.
+ *
+ * The pages talk over a BroadcastChannel (one origin per install, so every host shares it). Each
+ * says "here" every `beatMs` with when it started; the most recently started page that is still
+ * beating owns MIDI, and the others stand by. A standby page takes over when the owner has been
+ * silent for `staleMs` (unloaded, or suspended on a LUNA without `run_hidden`). `claim()` makes
+ * this page the newest, for a "Use this one" button. Without a channel the page always owns.
+ */
+class Ownership {
+  constructor({ channel, id = Math.random().toString(36).slice(2), now = () => Date.now(), beatMs = 2000, staleMs = 6000, onChange } = {}) {
+    Object.assign(this, { channel, id, now, beatMs, staleMs, onChange });
+    this.started = now();
+    this.peers = new Map(); // id -> { started, seen }
+    this.owner = true;
+    if (channel) {
+      channel.onmessage = (e) => this.heard(e.data);
+      this.say();
+    }
+  }
+
+  /** Whether `a` outranks `b`: the later start wins, and the id breaks a tie. */
+  static newer(a, b) {
+    return a.started !== b.started ? a.started > b.started : a.id > b.id;
+  }
+
+  say(type = 'here') {
+    try {
+      this.channel?.postMessage({ type, id: this.id, started: this.started });
+    } catch {}
+  }
+
+  heard(msg) {
+    if (!msg || msg.id === this.id) return;
+    if (msg.type === 'bye') this.peers.delete(msg.id);
+    else if (msg.type === 'here') {
+      const known = this.peers.has(msg.id);
+      this.peers.set(msg.id, { started: msg.started, seen: this.now() });
+      if (!known) this.say(); // a newcomer learns about this page at once, not a beat later
+    }
+    this.check();
+  }
+
+  /** Called every beat: say "here", forget silent peers, and settle who owns MIDI. */
+  beat() {
+    this.say();
+    this.check();
+  }
+
+  check() {
+    const t = this.now();
+    for (const [id, p] of this.peers) if (t - p.seen > this.staleMs) this.peers.delete(id);
+    const me = { id: this.id, started: this.started };
+    const owner = ![...this.peers].some(([id, p]) => Ownership.newer({ id, started: p.started }, me));
+    if (owner !== this.owner) {
+      this.owner = owner;
+      this.onChange?.(owner);
+    }
+    return owner;
+  }
+
+  /** Make this page the owner: it now counts as the newest. */
+  claim() {
+    this.started = Math.max(this.now(), ...[...this.peers.values()].map((p) => p.started + 1));
+    this.say();
+    this.check();
+  }
+
+  /** Tell the others this page is going, so one of them takes over at once. */
+  leave() {
+    this.say('bye');
+  }
+}
+AddOnLogic.Ownership = Ownership;
+
+/**
+ * This machine's MIDI Learn settings (global mappings, templates, Channel Focus, Click & Turn,
+ * plugin maps, the page's own preferences), kept where an update can't lose them.
+ *
+ * The page's localStorage belongs to one install of the Add On: on macOS an update, or any
+ * reinstall, starts with it empty (SDK MANIFEST.md, "What an install keeps"). LUNA's preferences
+ * (`luna.preferences.context(id)`, SDK fact 232) live in LUNA's own workspace, outside the
+ * Add On, so they survive. Every `midilearn.*` value is kept in one preference (`key`), as one
+ * JSON object, and mirrored in localStorage.
+ *
+ * - Reads are synchronous, as the Mapper expects: from memory once `load()` has run, from
+ *   localStorage before it (and for good when LUNA has no preferences: an older LUNA, the demo).
+ * - `load()` reads the preference. A value it holds wins (it survived an update; localStorage may
+ *   be empty or stale) and is copied back to localStorage. A localStorage value it lacks is
+ *   adopted and written to LUNA: the first run after this change carries everything over.
+ * - Writes go to localStorage at once and to LUNA `delayMs` later, one write for a burst.
+ */
+class SharedStore {
+  constructor({ local, context, key = 'store', prefix = 'midilearn.', delayMs = 250, onError } = {}) {
+    Object.assign(this, { local, context, key, prefix, delayMs, onError });
+    this.data = undefined; // key -> JSON text, once loaded from LUNA
+    this.timer = undefined;
+    this.writing = Promise.resolve();
+  }
+
+  get loaded() {
+    return this.data !== undefined;
+  }
+
+  get(k) {
+    if (this.loaded && this.data.has(k)) return JSON.parse(this.data.get(k));
+    return this.local.get(k);
+  }
+
+  set(k, v) {
+    this.adopt(k, v);
+    if (this.loaded && k.startsWith(this.prefix)) this.later();
+  }
+
+  /** Take a value another MIDI Learn page just saved: into memory and localStorage, not LUNA (it writes it). */
+  adopt(k, v) {
+    this.local.set(k, v);
+    if (!this.loaded || !k.startsWith(this.prefix)) return;
+    if (v === undefined) this.data.delete(k);
+    else this.data.set(k, JSON.stringify(v));
+  }
+
+  /** Read LUNA's copy and merge it with localStorage. Resolves to the keys whose value changed. */
+  async load({ timeoutMs = 5000 } = {}) {
+    if (!this.context) return [];
+    let saved;
+    try {
+      let timer;
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`no answer in ${timeoutMs} ms`), { code: 'timeout' })), timeoutMs);
+      });
+      saved = await Promise.race([this.context.get(this.key), late]).finally(() => clearTimeout(timer));
+    } catch (e) {
+      this.onError?.(e);
+      return []; // no preferences on this LUNA: localStorage alone, as before
+    }
+    const data = new Map();
+    const changed = [];
+    let adopted = false;
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      for (const [k, v] of Object.entries(saved)) {
+        if (!k.startsWith(this.prefix) || v === undefined || v === null) continue;
+        const text = JSON.stringify(v);
+        data.set(k, text);
+        if (JSON.stringify(this.local.get(k)) !== text) {
+          changed.push(k);
+          this.local.set(k, v);
+        }
+      }
+    }
+    for (const k of this.local.keys?.() ?? []) {
+      if (!k.startsWith(this.prefix) || data.has(k)) continue;
+      const v = this.local.get(k);
+      if (v === undefined) continue;
+      data.set(k, JSON.stringify(v));
+      adopted = true;
+    }
+    this.data = data;
+    if (adopted) await this.flush();
+    return changed;
+  }
+
+  later() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), this.delayMs);
+  }
+
+  /** Write everything to LUNA now (one preference, one write). */
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (!this.loaded) return this.writing;
+    const doc = Object.fromEntries([...this.data].map(([k, text]) => [k, JSON.parse(text)]));
+    this.writing = this.writing.then(() => this.context.set(this.key, doc)).catch((e) => this.onError?.(e));
+    return this.writing;
+  }
+}
+AddOnLogic.SharedStore = SharedStore;
+
 /** Storage over localStorage, which may be missing or throw (private windows, some webviews). */
 AddOnLogic.localStore = () => ({
   get(key) {
@@ -2118,8 +2573,17 @@ AddOnLogic.localStore = () => ({
   },
   set(key, value) {
     try {
-      globalThis.localStorage?.setItem(key, JSON.stringify(value));
+      if (value === undefined) globalThis.localStorage?.removeItem(key);
+      else globalThis.localStorage?.setItem(key, JSON.stringify(value));
     } catch {}
+  },
+  keys() {
+    try {
+      const ls = globalThis.localStorage;
+      return ls ? Array.from({ length: ls.length }, (_, i) => ls.key(i)).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
   },
 });
 
@@ -2127,7 +2591,8 @@ AddOnLogic.localStore = () => ({
 AddOnLogic.memoryStore = (map = new Map()) => ({
   map,
   get: (k) => (map.has(k) ? JSON.parse(map.get(k)) : undefined),
-  set: (k, v) => map.set(k, JSON.stringify(v)),
+  set: (k, v) => (v === undefined ? map.delete(k) : map.set(k, JSON.stringify(v))),
+  keys: () => [...map.keys()],
 });
 
 globalThis.AddOnLogic = AddOnLogic;

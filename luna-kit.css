@@ -1,0 +1,259 @@
+/* MIDI Learn in the LUNA UI kit look (uaudio-labs/luna-ui-kit, style "luna").
+ *
+ * Loaded after luna-skin.css and the page's own styles, and only for <html data-skin="luna">, so
+ * the Default look is untouched. Values come from the kit's list-window tokens
+ * (luna-list-tokens.css, copied verbatim from the kit: re-copy it to take a kit update):
+ *   surfaces   window chrome #484C4F, column header #2B2D2F, list body #1A1B1D, stroke #111314,
+ *              selected row #3D454B, fields #2C2E31, amber #FFBB00 for "current" (a live value)
+ *   type       Helvetica Bold 11 px; toggles 10 px capitals
+ *   geometry   34 px title band, 24 px band buttons, 28 px fields and actions, 26 px rows, 3/2 px radii
+ *   controls   two-way toggle (#39475C chosen segment), the light primary fill for Learn, the blue
+ *              action button (#375468 / #557083), the page's own menu (#2B2D2F, 26 px items)
+ *
+ * The kit has one official pattern so far (a list window with columns). MIDI Learn's parts are not
+ * that pattern; they reuse its tokens as the kit's STYLE.md asks ("Parts no pattern covers yet").
+ */
+:root[data-skin="luna"] {
+  /* Point the skin's own tokens at the kit, so every rule in luna-skin.css and index.html follows. */
+  --luna-bg: var(--luna-list-color-list-body);
+  --luna-body: var(--luna-list-color-list-body);
+  --luna-panel: var(--luna-list-color-column-header);
+  --luna-panel-hi: var(--luna-list-color-column-header);
+  --luna-well: var(--luna-list-tools-field);
+  --luna-row: var(--luna-list-color-list-body);
+  --luna-row-hi: #222427;
+  --luna-edge: var(--luna-list-color-border);
+  --luna-inset: var(--luna-list-color-border);
+  --luna-rule: #26282B;
+  --luna-fg: var(--luna-list-color-text-row);
+  --luna-fg-2: var(--luna-list-color-text-detail);
+  --luna-steel: var(--luna-list-tools-toggle-selected);
+  --luna-steel-edge: var(--luna-list-footer-action-border);
+  --luna-amber: var(--luna-list-color-current);
+  --luna-btn: var(--luna-list-tools-primary-fill);
+  --luna-btn-hi: var(--luna-list-tools-primary-fill-hover);
+  --luna-btn-ink: var(--luna-list-tools-primary-text);
+  --btn: var(--luna-list-title-button-fill);
+  --btn-edge: var(--luna-list-title-button-border);
+  --type: var(--luna-list-font-family);
+  --k-ctl: 24px;   /* controls in a band (title band, section heads) */
+  --k-field: var(--luna-list-tools-height);
+}
+
+/* ---------- Type: LUNA draws its interface in Helvetica Bold 11 ---------- */
+:root[data-skin="luna"] body { font-family: var(--luna-list-font-family); font-size: var(--luna-list-font-size); font-weight: var(--luna-list-font-weight); color: var(--luna-list-color-text-row); background: var(--luna-list-color-list-body); }
+:root[data-skin="luna"] :is(button, input, select, textarea) { font-family: inherit; }
+:root[data-skin="luna"] :focus-visible { outline: 1px solid var(--luna-focus); outline-offset: 1px; }
+
+/* ---------- Title band: window chrome, centred title, dark band buttons on the right ---------- */
+:root[data-skin="luna"] .mast { background: var(--luna-list-color-window-chrome); box-shadow: 0 1px 0 var(--luna-list-color-border); }
+:root[data-skin="luna"] .mast-top { min-height: var(--luna-list-size-title-height); padding: 0 4px 0 10px; display: flex; align-items: center; }
+:root[data-skin="luna"] .mast h1 { font-size: var(--luna-list-font-size); font-weight: 700; text-transform: uppercase; letter-spacing: 0; color: var(--luna-list-color-text-title); }
+:root[data-skin="luna"] .mast h1 .w2 { color: inherit; }
+:root[data-skin="luna"] .mast .logo, :root[data-skin="luna"] .mast .logo svg { color: var(--luna-list-color-text-title); height: 16px; }
+:root[data-skin="luna"] .mast-top > :last-child { gap: var(--luna-list-title-button-gap); }
+:root[data-skin="luna"] .help-btn, :root[data-skin="luna"] .mast .swatch {
+  width: var(--k-ctl); height: var(--k-ctl); min-width: 0; padding: 0; border-radius: var(--luna-list-title-button-radius); border: 0;
+  background: var(--luna-list-title-button-fill); box-shadow: inset 0 0 0 1px var(--luna-list-title-button-border);
+  color: var(--luna-list-title-button-text); font-size: var(--luna-list-font-size); font-weight: 700;
+}
+:root[data-skin="luna"] .help-btn:hover { background: var(--luna-list-title-button-fill-hover); color: var(--luna-list-title-button-text-hover); }
+/* the look/colour button: a dark band button holding a small colour wheel */
+:root[data-skin="luna"] .mast .swatch { background: var(--luna-list-title-button-fill); position: relative; }
+:root[data-skin="luna"] .mast .swatch::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--luna-list-color-current); }
+:root[data-skin="luna"] .mast .swatch:hover { background: var(--luna-list-title-button-fill-hover); box-shadow: inset 0 0 0 1px var(--luna-list-title-button-border); }
+
+/* Session line and tools under the band: on the list body, as the kit's top tools are */
+:root[data-skin="luna"] .mast-sub { background: var(--luna-list-color-list-body); border-top: 1px solid var(--luna-list-color-border); padding: var(--luna-list-tools-inset); gap: var(--luna-list-tools-gap); }
+:root[data-skin="luna"] .mast-sub .lbl, :root[data-skin="luna"] .session .lbl { color: var(--luna-list-color-text-header); text-transform: uppercase; }
+:root[data-skin="luna"] .chip { height: var(--k-field); border-radius: var(--luna-list-tools-radius); background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-tools-text); }
+:root[data-skin="luna"] .chip .k { font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; color: var(--luna-list-tools-text); }
+:root[data-skin="luna"] .chip select { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-tools-text); height: calc(var(--k-field) - 2px); }
+
+/* ---------- Buttons ---------- */
+/* Tools: dark fields with 80% white labels (Templates, Rescan, Done, menus' own buttons) */
+:root[data-skin="luna"] .pill, :root[data-skin="luna"] .iconbtn {
+  height: var(--k-field); padding: 0 var(--luna-list-title-button-padding); border-radius: var(--luna-list-tools-radius);
+  background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border);
+  color: var(--luna-list-tools-text); font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; text-transform: uppercase;
+}
+:root[data-skin="luna"] .pill:hover:not(:disabled), :root[data-skin="luna"] .iconbtn:hover:not(:disabled) { background: var(--luna-list-color-column-header); color: var(--luna-list-tools-text-hover); }
+:root[data-skin="luna"] .pill:disabled, :root[data-skin="luna"] .iconbtn:disabled { opacity: 0.4; }
+/* Buttons in a band (section heads) are 24 px, the title band's buttons */
+:root[data-skin="luna"] .head .pill, :root[data-skin="luna"] .head .iconbtn { height: var(--k-ctl); background: var(--luna-list-title-button-fill); color: var(--luna-list-title-button-text); }
+:root[data-skin="luna"] .head .pill:hover:not(:disabled) { background: var(--luna-list-title-button-fill-hover); color: var(--luna-list-title-button-text-hover); }
+/* Actions that commit something: the kit's blue action button */
+:root[data-skin="luna"] .pill.solid, :root[data-skin="luna"] .pill.primary, :root[data-skin="luna"] .slot.got #src-assign, :root[data-skin="luna"] .templates li .pill {
+  background: var(--luna-list-footer-action); box-shadow: inset 0 0 0 1px var(--luna-list-footer-action-border);
+  border-radius: var(--luna-list-footer-action-radius); color: #FFFFFF;
+}
+:root[data-skin="luna"] .pill.solid:hover:not(:disabled), :root[data-skin="luna"] .pill.primary:hover:not(:disabled), :root[data-skin="luna"] .templates li .pill:hover:not(:disabled) { background: #416379; color: #FFFFFF; }
+/* Learn: styled like the other section-head buttons (Rescan), so it doesn't shout; blue while learning */
+:root[data-skin="luna"] .learn-pill[aria-pressed="true"], :root[data-skin="luna"] .head .learn-pill[aria-pressed="true"] { background: var(--luna-list-footer-action); box-shadow: inset 0 0 0 1px var(--luna-list-footer-action-border); color: #FFFFFF; }
+/* Section-head buttons (Learn, Relearn, Learning, Holding, Rescan) share one width and one layout:
+   the label centred in its own cell (between the left edge and the icon), then a 10 px icon cell on the right edge, so labels and
+   icons line up down the column. Learn's icon is the record dot; Rescan's is a cycle arrow. */
+:root[data-skin="luna"] .head > .pill { width: 96px; padding: 0 10px; display: grid; grid-template-columns: 1fr 10px; align-items: center; column-gap: 6px; text-align: center; }
+:root[data-skin="luna"] .head > .learn-pill::before { order: 1; justify-self: center; }
+:root[data-skin="luna"] #rescan::after {
+  content: ""; width: 10px; height: 10px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 6a4 4 0 1 1-1.2-2.85'/%3E%3Cpath d='M10 1.5v2.4H7.6'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 6a4 4 0 1 1-1.2-2.85'/%3E%3Cpath d='M10 1.5v2.4H7.6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* Destructive: outlined, never a solid red block */
+:root[data-skin="luna"] .pill.danger { background: transparent; color: #E5675C; box-shadow: inset 0 0 0 1px rgba(229, 103, 92, 0.55); }
+:root[data-skin="luna"] .pill.danger:hover:not(:disabled) { background: rgba(229, 103, 92, 0.12); color: #F08A80; }
+/* Remove (×): a quiet square icon button */
+:root[data-skin="luna"] .x { border-radius: var(--luna-list-tools-radius); color: var(--luna-list-tools-text); }
+:root[data-skin="luna"] .x:hover { background: var(--luna-list-color-column-header); color: #FFFFFF; }
+
+/* ---------- Two-way toggles (segments): a field holding equal segments, the chosen one filled ---------- */
+:root[data-skin="luna"] .segments {
+  height: var(--k-field); padding: var(--luna-list-tools-toggle-inset); gap: 0; border-radius: var(--luna-list-tools-radius);
+  background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border);
+}
+:root[data-skin="luna"] .segments button {
+  height: 100%; padding: 0 8px; border-radius: var(--luna-list-tools-toggle-radius);
+  font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; text-transform: uppercase; color: var(--luna-list-tools-text);
+}
+:root[data-skin="luna"] .segments button:hover { color: var(--luna-list-tools-text-hover); }
+:root[data-skin="luna"] .segments button[aria-pressed="true"], :root[data-skin="luna"] .slot.got .segments button[aria-pressed="true"] { background: var(--luna-list-tools-toggle-selected); color: #FFFFFF; }
+:root[data-skin="luna"] .head .segments { height: var(--k-ctl); padding: 2px; }
+
+/* ---------- Switches: same field and chosen-segment colours, so on/off reads like the toggles ---------- */
+:root[data-skin="luna"] .switch { font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; color: var(--luna-list-tools-text); }
+:root[data-skin="luna"] .switch i { width: 30px; height: 16px; border-radius: 8px; background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); }
+:root[data-skin="luna"] .switch i::after { top: 2px; left: 2px; width: 12px; height: 12px; background: #8E969C; box-shadow: none; }
+:root[data-skin="luna"] .switch[aria-pressed="true"] { color: #FFFFFF; }
+:root[data-skin="luna"] .switch[aria-pressed="true"] i { background: var(--luna-list-footer-action); box-shadow: inset 0 0 0 1px var(--luna-list-footer-action-border); }
+:root[data-skin="luna"] .switch[aria-pressed="true"] i::after { transform: translateX(14px); background: #FFFFFF; }
+
+/* ---------- Section heads: the column header surface, a band of 24 px controls ---------- */
+:root[data-skin="luna"] .head, :root[data-skin="luna"] .sect > .head, :root[data-skin="luna"] .col > .head {
+  min-height: var(--luna-list-size-title-height); padding: 0 var(--luna-list-size-content-inset) 0 10px; gap: var(--luna-list-title-button-gap);
+  background: var(--luna-list-color-column-header); border-top: 1px solid var(--luna-list-color-border); border-bottom: 1px solid var(--luna-list-color-border);
+}
+:root[data-skin="luna"] .head .fold { gap: 6px; }
+:root[data-skin="luna"] .fold::before { width: 5px; height: 5px; border-width: 0 1.5px 1.5px 0; color: var(--luna-list-color-text-header); }
+:root[data-skin="luna"] h3, :root[data-skin="luna"] .head h3 { font-size: var(--luna-list-font-size); font-weight: 700; letter-spacing: 0; text-transform: uppercase; color: var(--luna-list-color-text-header); }
+/* The count after a section name, a step greyer than the name so it reads second */
+:root[data-skin="luna"] h3 small { font-size: var(--luna-list-font-size); color: #8C969E; }
+:root[data-skin="luna"] h3 small:not(:empty)::before { content: "("; }
+:root[data-skin="luna"] h3 small:not(:empty)::after { content: ")"; }
+:root[data-skin="luna"] .head .chip, :root[data-skin="luna"] .head .focus-chip { height: var(--k-ctl); }
+:root[data-skin="luna"] .head .chip select { height: calc(var(--k-ctl) - 2px); }
+:root[data-skin="luna"] .sect > .body, :root[data-skin="luna"] .col > .body { padding: var(--luna-list-tools-inset); background: var(--luna-list-color-list-body); }
+
+/* ---------- Rows: 26 px rhythm on the list body, selection in #3D454B, no cards ---------- */
+:root[data-skin="luna"] .row { border-radius: 0; background: transparent; box-shadow: none; }
+:root[data-skin="luna"] .row:hover { background: var(--luna-row-hi); }
+:root[data-skin="luna"] .row[aria-selected="true"] { background: var(--luna-list-color-selected-row); box-shadow: none; }
+:root[data-skin="luna"] .map { border-bottom: 1px solid var(--luna-rule); }
+:root[data-skin="luna"] .map .row { min-height: var(--luna-list-size-row-height); padding: 4px 0; gap: 10px; }
+:root[data-skin="luna"] .map.open { margin: 4px 0; padding: 0 var(--luna-list-tools-inset) var(--luna-list-footer-section-gap); border-radius: var(--luna-list-size-radius); background: #202225; box-shadow: inset 0 0 0 1px var(--luna-list-color-border); }
+:root[data-skin="luna"] .tgt b, :root[data-skin="luna"] .param b { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-row); }
+:root[data-skin="luna"] .tgt small, :root[data-skin="luna"] .param small { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-detail); }
+:root[data-skin="luna"] .val .d, :root[data-skin="luna"] .param .v { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-row); }
+/* The MIDI source box: a small field, amber while it is the live value */
+:root[data-skin="luna"] .src { min-width: 56px; height: 20px; padding: 0 6px; border-radius: var(--luna-list-tools-toggle-radius); background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); color: var(--luna-list-color-current); font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; }
+:root[data-skin="luna"] .map.hit .src, :root[data-skin="luna"] .mighty.hit .src { background: var(--luna-list-color-current); color: #000; }
+:root[data-skin="luna"] .map.learned .src { background: var(--luna-list-tools-toggle-selected); color: #fff; }
+:root[data-skin="luna"] .meter { height: 3px; border-radius: 0; background: var(--luna-list-tools-field); }
+:root[data-skin="luna"] .tag { border-radius: var(--luna-list-tools-toggle-radius); background: var(--luna-list-color-column-header); color: var(--luna-list-color-text-header); font-size: 9px; font-weight: 700; letter-spacing: 0; }
+:root[data-skin="luna"] .tag.global { background: var(--luna-list-tools-toggle-selected); color: #fff; }
+/* "3 steps": a Toggle that steps through a multi-way switch; outlined in amber so it reads at a glance */
+:root[data-skin="luna"] .tag.mode.stepped { background: transparent; box-shadow: inset 0 0 0 1px var(--luna-amber, #F5B33D); color: var(--luna-amber, #F5B33D); }
+/* Steps in the edit panel: the hint under it says what a press will do */
+:root[data-skin="luna"] .edit .steps-lbl .hint { font-size: var(--luna-list-font-size); font-weight: 600; color: var(--luna-list-color-text-index); }
+:root[data-skin="luna"] .empty, :root[data-skin="luna"] .maps .empty { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-detail); }
+/* The edit panel: the kit's tools-footer fields (labels at 80% white, 28 px fields) */
+:root[data-skin="luna"] .edit .lbl { font-size: var(--luna-list-font-size); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--luna-list-footer-label); }
+:root[data-skin="luna"] .edit select, :root[data-skin="luna"] .src-line select, :root[data-skin="luna"] .src-line input, :root[data-skin="luna"] .src-edit .num, :root[data-skin="luna"] .src-edit .ch select {
+  height: var(--k-field); border: 0; border-radius: var(--luna-list-tools-radius); background: var(--luna-list-footer-field);
+  box-shadow: inset 0 0 0 1px var(--luna-list-color-border); color: var(--luna-list-color-text-row); font-size: var(--luna-list-font-size); font-weight: 700;
+}
+:root[data-skin="luna"] .rail .cap { background: var(--luna-list-tools-primary-fill); box-shadow: 0 0 0 1px var(--luna-list-color-border); }
+:root[data-skin="luna"] .rail .fill, :root[data-skin="luna"] .meter i { background: var(--luna-list-color-current); }
+
+/* Click & Turn's card and the learn bar's slots */
+:root[data-skin="luna"] .mighty, :root[data-skin="luna"] .slot { border-radius: var(--luna-list-size-radius); background: #202225; box-shadow: inset 0 0 0 1px var(--luna-list-color-border); }
+:root[data-skin="luna"] .mighty .tgt b { color: var(--luna-list-color-text-row); }
+:root[data-skin="luna"] .slot .n { font-size: var(--luna-list-tools-toggle-font-size); font-weight: 700; letter-spacing: 0; color: var(--luna-list-color-text-header); }
+:root[data-skin="luna"] .slot.got { background: var(--luna-list-color-selected-row); box-shadow: inset 0 0 0 1px var(--luna-list-footer-action-border); }
+:root[data-skin="luna"] .slot .mode-note, :root[data-skin="luna"] .slot.got .mode-note { background: var(--luna-list-color-current); color: #000; border-radius: var(--luna-list-tools-toggle-radius); }
+
+/* ---------- Search: a field with only a magnifying glass ---------- */
+:root[data-skin="luna"] input.search, :root[data-skin="luna"] .search input, :root[data-skin="luna"] input[type="search"] {
+  height: var(--luna-list-size-search-height); border: 0; border-radius: var(--luna-list-size-radius);
+  padding: 0 8px 0 28px; background: var(--luna-list-tools-field) var(--luna-list-icon-search) no-repeat 6px 50% / 16px 16px;
+  box-shadow: inset 0 0 0 1px var(--luna-list-color-border); color: var(--luna-list-color-text-row); font-size: var(--luna-list-font-size); font-weight: 700;
+}
+:root[data-skin="luna"] input[type="search"]::placeholder { color: transparent; }
+:root[data-skin="luna"] input:focus, :root[data-skin="luna"] select:focus { box-shadow: inset 0 0 0 1px var(--luna-focus); outline: none; }
+
+/* Parameter groups: header rows in the column-header style; parameters as 26 px rows */
+/* Parameters groups (Commands, each track): a plain header line on the list body, no fill or box; a hairline between groups */
+:root[data-skin="luna"] .group .gh { height: 30px; min-height: 0; padding: 0 8px; border-radius: 0; background: transparent; box-shadow: none; border-bottom: 1px solid var(--luna-list-color-border); color: var(--luna-list-color-text-header); font-size: var(--luna-list-font-size); font-weight: 700; }
+/* hover like a parameter row: the same row highlight */
+:root[data-skin="luna"] .group .gh:hover { background: var(--luna-row-hi); color: var(--luna-list-color-text-row); }
+:root[data-skin="luna"] .group .gh small { color: var(--luna-list-color-text-index); font-size: var(--luna-list-font-size); font-weight: 600; }
+:root[data-skin="luna"] .group.open .gh { border-bottom-color: transparent; }
+:root[data-skin="luna"] .group.open .items { border-bottom: 1px solid var(--luna-list-color-border); }
+:root[data-skin="luna"] .param { min-height: var(--luna-list-size-row-height); padding: 4px 8px; border-radius: 0; }
+:root[data-skin="luna"] .param:hover { background: var(--luna-row-hi); }
+:root[data-skin="luna"] .param[aria-pressed="true"], :root[data-skin="luna"] .param.on, :root[data-skin="luna"] .param[aria-selected="true"] { background: var(--luna-list-color-selected-row); }
+
+/* ---------- Menus and popovers: the page's own menu (column-header surface, 26 px items) ---------- */
+:root[data-skin="luna"] .menu, :root[data-skin="luna"] .pop, :root[data-skin="luna"] .device-menu, :root[data-skin="luna"] .learn-menu, :root[data-skin="luna"] .pop.colors {
+  background: var(--luna-list-color-column-header); color: var(--luna-list-color-text-row);
+  border-radius: var(--luna-list-size-radius); box-shadow: 0 0 0 1px var(--luna-list-color-border), 0 10px 24px rgba(0, 0, 0, 0.5);
+}
+:root[data-skin="luna"] .device-menu, :root[data-skin="luna"] .learn-menu { padding: 4px; }
+:root[data-skin="luna"] .device-menu button, :root[data-skin="luna"] .learn-menu button, :root[data-skin="luna"] .menu button {
+  min-height: var(--luna-list-size-row-height); border-radius: 0; font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-row);
+}
+:root[data-skin="luna"] .device-menu button:hover, :root[data-skin="luna"] .device-menu button:focus-visible, :root[data-skin="luna"] .learn-menu button:hover, :root[data-skin="luna"] .learn-menu button:focus-visible, :root[data-skin="luna"] .menu button:hover {
+  background: var(--luna-list-color-selected-row); color: #FFFFFF; outline: none;
+}
+:root[data-skin="luna"] .pop h4, :root[data-skin="luna"] .templates h4 { font-size: var(--luna-list-font-size); font-weight: 700; text-transform: uppercase; letter-spacing: 0; color: var(--luna-list-footer-heading); }
+/* Templates: same surface; name field and rows follow the footer's fields */
+:root[data-skin="luna"] .pop.templates { --fg: var(--luna-list-color-text-row); --fg-2: var(--luna-list-color-text-detail); --well: var(--luna-list-tools-field); --rule: var(--luna-list-color-border); }
+:root[data-skin="luna"] .templates .note { font-size: var(--luna-list-font-size); font-weight: 400; color: var(--luna-list-color-text-detail); }
+:root[data-skin="luna"] .templates .save input { height: var(--k-field); border-radius: var(--luna-list-tools-radius); background: var(--luna-list-footer-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); font-size: var(--luna-list-font-size); font-weight: 700; }
+:root[data-skin="luna"] .templates li { border-bottom-color: var(--luna-list-color-border); }
+:root[data-skin="luna"] .templates ul { border-top-color: var(--luna-list-color-border); }
+:root[data-skin="luna"] .templates li b { font-size: var(--luna-list-font-size); font-weight: 700; }
+:root[data-skin="luna"] .templates li b small { font-weight: 700; color: var(--luna-list-color-text-detail); }
+:root[data-skin="luna"] .templates li .tag { background: var(--luna-list-tools-toggle-selected); }
+:root[data-skin="luna"] .templates .foot .pill { padding: 0 var(--luna-list-title-button-padding); }
+:root[data-skin="luna"] .looks { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-footer-label); }
+:root[data-skin="luna"] .looks .segments { background: var(--luna-list-tools-field); }
+
+/* ---------- Notices and toast ---------- */
+:root[data-skin="luna"] .mast .notice { border-radius: var(--luna-list-size-radius); background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); color: var(--luna-list-color-text-detail); font-size: var(--luna-list-font-size); font-weight: 700; }
+:root[data-skin="luna"] .note.banner, :root[data-skin="luna"][data-tone="dark"] .note.banner { border-radius: var(--luna-list-size-radius); background: var(--luna-list-tools-field); box-shadow: inset 0 0 0 1px var(--luna-list-color-border); font-size: var(--luna-list-font-size); }
+:root[data-skin="luna"] .toast { border-radius: var(--luna-list-size-radius); background: var(--luna-list-color-column-header); color: var(--luna-list-color-text-row); box-shadow: 0 0 0 1px var(--luna-list-color-border), 0 8px 20px rgba(0, 0, 0, 0.5); font-size: var(--luna-list-font-size); font-weight: 700; }
+
+/* The help guide stays a white reading sheet (long text needs contrast) but takes LUNA's face */
+:root[data-skin="luna"] .pop.help { font-weight: 400; font-size: 13px; }
+
+/* Session line: list text size; the name in row white, the label in header grey */
+:root[data-skin="luna"] .session, :root[data-skin="luna"] .session #status { font-size: var(--luna-list-font-size); font-weight: 700; color: var(--luna-list-color-text-row); }
+
+/* Selects in the edit panel open a menu: the kit's 6 px triangle in the lower-right corner marks it */
+:root[data-skin="luna"] .edit select, :root[data-skin="luna"] .src-line select, :root[data-skin="luna"] .src-edit .ch select {
+  appearance: none; -webkit-appearance: none; padding: 0 16px 0 8px;
+  background-image: linear-gradient(to top left, var(--luna-list-footer-stepper-glyph) 50%, transparent 50%);
+  background-repeat: no-repeat; background-size: var(--luna-list-footer-stepper-indicator) var(--luna-list-footer-stepper-indicator);
+  background-position: right 3px bottom 3px;
+}
+
+/* LUNA's own panel or window header already says "MIDI Learn": no second title or UA diamond here.
+ * The help and look buttons move up to the session line's right end, so no empty band is left.
+ * The heading stays for screen readers. */
+:root[data-skin="luna"] .mast { position: relative; }
+:root[data-skin="luna"] .mast .logo { display: none; }
+:root[data-skin="luna"] .mast h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root[data-skin="luna"] .mast-top { position: absolute; top: var(--luna-list-tools-inset); right: var(--luna-list-tools-inset); min-height: 0; padding: 0; z-index: 1; }
+:root[data-skin="luna"] .mast-sub { border-top: 0; }
+:root[data-skin="luna"] .mast-sub .session { flex-basis: 100%; min-height: var(--k-ctl); padding-right: calc(2 * var(--k-ctl) + var(--luna-list-title-button-gap) + 8px); }
