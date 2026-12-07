@@ -33,6 +33,16 @@ transport commands. No scripts, no setup files.
 - **Your layout goes everywhere.** Global mappings work in every session, and Templates save your
   whole controller setup to load into any session or move to another computer.
 
+## What's new in 0.5.0
+
+- Always running: works with the panel closed or in its own window, and the panel and window
+  stay in sync.
+- Buttons can step through multi-way switches, with support for latching pads.
+- Endless encoders, Pickup and a built-in classic FaderPort layout.
+- A tidier LUNA look, plus fixes for Feedback on mapping rows and for the range control.
+
+Existing sessions and mappings load unchanged. [Full release notes](https://github.com/nohumans-com/midi-learn/releases/tag/0.5.0)
+
 ## Get started
 
 Open the **Add Ons browser** in LUNA and select **MIDI Learn**. Requires LUNA 3.1.1 or later.
